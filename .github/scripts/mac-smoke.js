@@ -3,9 +3,11 @@
 //
 // The app must already be running with --remote-debugging-port=<port>.
 // Connects over the Chrome DevTools Protocol, accepts the first-run
-// disclaimer, waits for the movie catalog to render, and saves a screenshot
-// of the app window. Exits non-zero only if the app window never loads;
-// an empty catalog is reported as a warning (it depends on outside APIs).
+// disclaimer, waits for the movie catalog to render, loads the native torrent
+// modules inside the app, asks the Torrentio provider for a movie's sources,
+// and saves a screenshot of the app window. Exits non-zero if the window never
+// loads or a native module fails to load; an empty catalog or no Torrentio
+// sources are reported as warnings (they depend on outside services).
 //
 // Usage: node .github/scripts/mac-smoke.js <port> <screenshot.png> [catalogTimeoutSec]
 
@@ -102,6 +104,24 @@ const PROBE = `(() => {
   };
 })()`;
 
+// Platform-specific parts: native addons (prebuilt per OS/arch) and the
+// Torrentio fallback provider added by the patch (Dune, tt1160419).
+const DEEP = `(async () => {
+  const out = { native: {}, torrentio: null };
+  for (const m of ['utp-native', 'bufferutil', 'utf-8-validate']) {
+    try { require(m); out.native[m] = 'ok'; }
+    catch (e) { out.native[m] = 'FAIL: ' + String(e.message).slice(0, 160); }
+  }
+  try {
+    const t = App.Config.getProviderForType('torrentio');
+    const streams = await t.movieTorrents('tt1160419');
+    out.torrentio = Array.isArray(streams) ? streams.length : Object.keys(streams || {}).length;
+  } catch (e) {
+    out.torrentio = 'FAIL: ' + String(e && e.message || e).slice(0, 160);
+  }
+  return out;
+})()`;
+
 (async () => {
   const start = Date.now();
   const page = await findAppPage(start + 120000);
@@ -122,6 +142,25 @@ const PROBE = `(() => {
     await sleep(5000);
   }
 
+  // Requests made while the app is still starting up can hit the provider's
+  // 10 s timeout, so retry a couple of times.
+  let deep = { native: {}, torrentio: 'no result' };
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const deepRes = await send('Runtime.evaluate', {
+      expression: DEEP,
+      awaitPromise: true,
+      returnByValue: true
+    });
+    deep = deepRes.result.value || deep;
+    console.log(`deep checks (attempt ${attempt}):`, JSON.stringify(deep));
+    if (typeof deep.torrentio === 'number' && deep.torrentio > 0) {
+      break;
+    }
+    await sleep(10000);
+  }
+  const nativeFailed = Object.entries(deep.native).filter(([, v]) => v !== 'ok');
+  const torrentioOk = typeof deep.torrentio === 'number' && deep.torrentio > 0;
+
   // let posters paint before the screenshot
   await sleep(state.items > 0 ? 8000 : 1000);
   const shot = await send('Page.captureScreenshot', { format: 'png' });
@@ -135,6 +174,8 @@ const PROBE = `(() => {
     `| App window loaded | ${state.readyState === 'complete' ? 'yes' : 'no'} (${state.title || 'no title'}) |`,
     `| Runtime | NW.js ${state.nw} on ${state.platform} |`,
     `| Movie catalog cards | ${state.items || 0} |`,
+    `| Native modules | ${Object.entries(deep.native).map(([k, v]) => k + ' ' + v).join(', ')} |`,
+    `| Torrentio streams (Dune) | ${deep.torrentio} |`,
     `| Notice shown | ${state.notice || '-'} |`
   ].join('\n');
   console.log(summary);
@@ -146,8 +187,15 @@ const PROBE = `(() => {
     console.error('::error::app window did not finish loading');
     process.exit(1);
   }
+  if (nativeFailed.length) {
+    console.error('::error::native module failed to load: ' + nativeFailed.map(([k]) => k).join(', '));
+    process.exit(1);
+  }
   if (!(state.items > 0)) {
     console.log('::warning::app launched, but the movie catalog stayed empty');
+  }
+  if (!torrentioOk) {
+    console.log('::warning::Torrentio returned no sources for the test movie');
   }
 })().catch((e) => {
   console.error('::error::' + e.message);
