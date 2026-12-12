@@ -1,11 +1,22 @@
 name: Latest Build
 
+# Builds every platform on each push; a pushed tag (v*) also publishes the
+# packages to the GitHub release of that tag (a pre-release when the tag has
+# a suffix, e.g. v0.5.2-pre.2).
+
 on:
   push:
     branches:
       - '*'
     tags:
       - 'v*'
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -14,7 +25,7 @@ jobs:
 
     strategy:
       matrix:
-        # macOS builds live in build-mac.yml (arm64 + x64, signed, smoke-tested)
+        # macOS builds come from build-mac.yml (job "mac" below)
         os: [ubuntu-latest, windows-latest]
         nwjs: ['0.44.5', '0.86.0']
         include:
@@ -29,7 +40,7 @@ jobs:
           GITHUB_CONTEXT: ${{ toJson(github) }}
         run: echo "$GITHUB_CONTEXT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -40,7 +51,7 @@ jobs:
           ssh://git@github.com/
 
       - name: Use Node.js 20
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -55,15 +66,38 @@ jobs:
       - name: Build info
         run: echo Build ${{ matrix.platform }} on nw-v${{ matrix.nwjs }}
 
+      # The Windows images no longer ship NSIS, which builds the Setup.exe
+      - name: Install NSIS
+        if: matrix.os == 'windows-latest'
+        shell: pwsh
+        run: |
+          choco install nsis -y --no-progress
+          "C:\Program Files (x86)\NSIS" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
       - name: Build App
         run: |
           yarn
           yarn gulp dist --platforms=${{ matrix.platform }} --nwVersion=${{ matrix.nwjs }}
+
+      # gulp dist logs packaging errors without failing, so check the outputs
+      - name: Check packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.platform }}" in
+            linux64) ls -la build/*-linux64*.zip build/*-amd64*.deb ;;
+            win64) ls -la build/*-win64*.zip build/*-win64*-Setup.exe ;;
+          esac
+
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.platform }}-${{ matrix.nwjs }}
           path: build
+
+  mac:
+    name: macOS
+    uses: ./.github/workflows/build-mac.yml
 
   packs:
     needs: build
@@ -80,12 +114,12 @@ jobs:
           GITHUB_CONTEXT: ${{ toJson(github) }}
         run: echo "$GITHUB_CONTEXT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           path: repo
           persist-credentials: false
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: linux64-${{ matrix.nwjs }}
           path: .
@@ -108,16 +142,19 @@ jobs:
           ./appimagetool-x86_64.AppImage $VER.AppDir build/$VER-linux64${{ matrix.nwjs == '0.44.5' && '-0.44.5' || '' }}.AppImage
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux64-${{ matrix.nwjs }}.AppImage
           path: build
 
 
   release:
-    needs: packs
+    needs: [packs, mac]
     name: Release
     runs-on: ubuntu-latest
+    # the repository's default token is read-only; publishing needs write
+    permissions:
+      contents: write
     steps:
       - name: Context
         if: startsWith(github.ref, 'refs/tags/v')
@@ -125,7 +162,7 @@ jobs:
           GITHUB_CONTEXT: ${{ toJson(github) }}
         run: echo "$GITHUB_CONTEXT"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -138,4 +175,10 @@ jobs:
         with:
           allowUpdates: true
           name: ${{ github.ref_name }}
-          artifacts: "artifacts/*"
+          # v1.2.3-pre.1 style tags are pre-releases
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          # keep hand-written notes and titles of an existing release
+          omitBodyDuringUpdate: true
+          omitNameDuringUpdate: true
+          # packages only (no smoke-test screenshots)
+          artifacts: "artifacts/*.zip,artifacts/*.deb,artifacts/*.AppImage,artifacts/*.exe"

@@ -14,7 +14,8 @@ Unicode True
 ;!searchreplace APP_NAME "${APP_NAME}" "-" " "
 !searchparse /file "..\..\package.json" '"companyName": "' COMPANY_NAME '",'
 !searchparse /file "..\..\package.json" '"version": "' APP_VERSION '",'
-!searchreplace APP_VERSION_CLEAN "${APP_VERSION}" "-" ".0"
+; VIProductVersion only takes numbers: keep the part before any "-pre.N"
+!searchparse "${APP_VERSION}-" "" APP_VERSION_CLEAN "-"
 !searchparse /file "..\..\package.json" '"homepage": "' APP_URL '",'
 !searchparse /file "..\..\package.json" '"name": "' DATA_FOLDER '",'
 

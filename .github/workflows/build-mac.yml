@@ -2,19 +2,15 @@ name: macOS Build
 
 # Builds Popcorn Time for Apple Silicon (arm64) and Intel (x64) Macs,
 # ad-hoc signs each app, launches it on a Mac of the same architecture as a
-# smoke test, and uploads the zips plus a screenshot as workflow artifacts.
+# smoke test, and uploads the zips (artifacts osxarm64 / osx64) plus a
+# screenshot (smoke-*) as workflow artifacts.
+#
+# build.yml calls this on every push and attaches the zips to tag releases;
+# it can also be run on its own from the Actions tab.
 
 on:
+  workflow_call:
   workflow_dispatch:
-  push:
-    branches:
-      - '*'
-    tags:
-      - 'v*'
-
-concurrency:
-  group: build-mac-${{ github.ref }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -31,7 +27,7 @@ jobs:
         include:
           - arch: arm64
             runner: macos-15
-            asset: osx-arm64
+            asset: osxarm64
           - arch: x64
             runner: macos-15-intel
             asset: osx64
@@ -43,7 +39,7 @@ jobs:
       APP: build/Popcorn-Time/osx64/Popcorn-Time.app
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -51,7 +47,7 @@ jobs:
       - name: Reconfigure git to use HTTP authentication
         run: git config --global url."https://github.com/".insteadOf ssh://git@github.com/
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 20
 
@@ -100,12 +96,13 @@ jobs:
       - name: Package zip
         run: |
           set -euo pipefail
-          version="$(node -p "require('./package.json').version")"
-          mkdir -p dist-mac
+          # same version string the gulp build uses for the other platforms
+          version="$(node -p "require('./git.json').semver")"
+          mkdir -p dist-mac smoke
           zip="dist-mac/Popcorn-Time-${version}-${{ matrix.asset }}.zip"
           ditto -c -k --sequesterRsrc --keepParent "$APP" "$zip"
           ls -la "$zip"
-          shasum -a 256 "$zip" | tee "$zip.sha256"
+          shasum -a 256 "$zip"
           echo "ZIP=$zip" >> "$GITHUB_ENV"
 
       - name: Smoke test (launch the packaged app)
@@ -118,7 +115,7 @@ jobs:
           open -n "$RUNNER_TEMP/smoke/Popcorn-Time.app" \
             --stdout "$RUNNER_TEMP/smoke/app.log" --stderr "$RUNNER_TEMP/smoke/app.log" \
             --args --remote-debugging-port=9222
-          node .github/scripts/mac-smoke.js 9222 "dist-mac/smoke-${{ matrix.asset }}.png" 150
+          node .github/scripts/mac-smoke.js 9222 "smoke/smoke-${{ matrix.asset }}.png" 150
           if pgrep -f "smoke/Popcorn-Time.app" >/dev/null; then
             echo "app still running after the test"
           else
@@ -131,10 +128,17 @@ jobs:
           tail -n 80 "$RUNNER_TEMP/smoke/app.log" 2>/dev/null || echo "(no log)"
           pkill -f "smoke/Popcorn-Time.app" || true
 
-      - name: Upload artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+      - name: Upload app zip
+        uses: actions/upload-artifact@v7
         with:
-          name: popcorn-time-${{ matrix.asset }}
+          name: ${{ matrix.asset }}
           path: dist-mac/
-          if-no-files-found: warn
+          if-no-files-found: error
+
+      - name: Upload smoke-test screenshot
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-${{ matrix.asset }}
+          path: smoke/
+          if-no-files-found: ignore
