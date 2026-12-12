@@ -14,8 +14,14 @@ jobs:
 
     strategy:
       matrix:
-        os: [ubuntu-latest, macOS-latest, windows-latest]
+        # macOS builds live in build-mac.yml (arm64 + x64, signed, smoke-tested)
+        os: [ubuntu-latest, windows-latest]
         nwjs: ['0.44.5', '0.86.0']
+        include:
+          - os: ubuntu-latest
+            platform: linux64
+          - os: windows-latest
+            platform: win64
 
     steps:
       - name: Context
@@ -46,27 +52,17 @@ jobs:
         run: |
           node --version
 
-      - uses: kiriles90/variable-mapper@master
-        with:
-          key: "${{ matrix.os }}"
-          map: |
-            {
-              "ubuntu-latest": { "platform": "linux64" },
-              "macOS-latest": { "platform": "osx64" },
-              "windows-latest": { "platform": "win64" }
-            }
-
       - name: Build info
-        run: echo Build ${{ env.platform }} on nw-v${{ matrix.nwjs }}
+        run: echo Build ${{ matrix.platform }} on nw-v${{ matrix.nwjs }}
 
       - name: Build App
         run: |
           yarn
-          yarn gulp dist --platforms=${{ env.platform == 'win' && '"' || '' }}${{ env.platform }}${{ env.platform == 'win' && '"' || '' }} --nwVersion=${{ matrix.nwjs }}
+          yarn gulp dist --platforms=${{ matrix.platform }} --nwVersion=${{ matrix.nwjs }}
       - name: Upload artifacts
-        uses: actions/upload-artifact@master
+        uses: actions/upload-artifact@v4
         with:
-          name: ${{ env.platform }}-${{ matrix.nwjs }}
+          name: ${{ matrix.platform }}-${{ matrix.nwjs }}
           path: build
 
   packs:
@@ -112,7 +108,7 @@ jobs:
           ./appimagetool-x86_64.AppImage $VER.AppDir build/$VER-linux64${{ matrix.nwjs == '0.44.5' && '-0.44.5' || '' }}.AppImage
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@master
+        uses: actions/upload-artifact@v4
         with:
           name: linux64-${{ matrix.nwjs }}.AppImage
           path: build

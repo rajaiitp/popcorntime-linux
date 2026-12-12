@@ -1,0 +1,140 @@
+name: macOS Build
+
+# Builds Popcorn Time for Apple Silicon (arm64) and Intel (x64) Macs,
+# ad-hoc signs each app, launches it on a Mac of the same architecture as a
+# smoke test, and uploads the zips plus a screenshot as workflow artifacts.
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - '*'
+    tags:
+      - 'v*'
+
+concurrency:
+  group: build-mac-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    name: macOS ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: arm64
+            runner: macos-15
+            asset: osx-arm64
+          - arch: x64
+            runner: macos-15-intel
+            asset: osx64
+
+    env:
+      NW_VERSION: '0.86.0'
+      # Same NW.js mirror the gulpfile uses for every other platform.
+      NW_MIRROR: https://popcorn-time.serv00.net/nw
+      APP: build/Popcorn-Time/osx64/Popcorn-Time.app
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Reconfigure git to use HTTP authentication
+        run: git config --global url."https://github.com/".insteadOf ssh://git@github.com/
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install dependencies
+        run: yarn install --frozen-lockfile
+
+      - name: Unit tests
+        run: yarn test
+
+      - name: Fetch NW.js ${{ env.NW_VERSION }} (${{ matrix.arch }})
+        run: |
+          set -euo pipefail
+          name="nwjs-sdk-v${NW_VERSION}-osx-${{ matrix.arch }}"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$name.zip" "$NW_MIRROR/v${NW_VERSION}/$name.zip"
+          ditto -x -k "$RUNNER_TEMP/$name.zip" "$RUNNER_TEMP/nwjs"
+          # nw-builder only knows "osx64"; with an exact version it trusts a
+          # pre-filled cache, so the matching runtime is placed there for both
+          # architectures (ditto keeps the framework symlinks intact).
+          cache="cache/${NW_VERSION}-sdk/osx64"
+          rm -rf "$cache" && mkdir -p "$(dirname "$cache")"
+          ditto "$RUNNER_TEMP/nwjs/$name" "$cache"
+          echo "runtime architectures: $(lipo -archs "$cache/nwjs.app/Contents/MacOS/nwjs")"
+
+      - name: Build app
+        run: yarn gulp build --platforms=osx64
+
+      - name: Check bundle
+        run: |
+          set -euo pipefail
+          test -d "$APP/Contents/Resources/app.nw/src/app"
+          exe="$APP/Contents/MacOS/$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$APP/Contents/Info.plist")"
+          archs="$(lipo -archs "$exe")"
+          echo "executable: $exe ($archs)"
+          [ "$archs" = "${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}" ]
+          echo "version: $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
+          ls "$APP/Contents/Resources/app.nw/node_modules/utp-native/prebuilds" | grep -x "darwin-${{ matrix.arch }}"
+          find "$APP/Contents/Frameworks" -maxdepth 3 -name 'libffmpeg.dylib' -exec ls -la {} \;
+
+      - name: Ad-hoc sign
+        run: |
+          set -euo pipefail
+          xattr -cr "$APP"
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+
+      - name: Package zip
+        run: |
+          set -euo pipefail
+          version="$(node -p "require('./package.json').version")"
+          mkdir -p dist-mac
+          zip="dist-mac/Popcorn-Time-${version}-${{ matrix.asset }}.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "$zip"
+          ls -la "$zip"
+          shasum -a 256 "$zip" | tee "$zip.sha256"
+          echo "ZIP=$zip" >> "$GITHUB_ENV"
+
+      - name: Smoke test (launch the packaged app)
+        run: |
+          set -euo pipefail
+          # Launch the app as unpacked from the release zip, the way a user would.
+          rm -rf "$RUNNER_TEMP/smoke" && mkdir -p "$RUNNER_TEMP/smoke"
+          ditto -x -k "$ZIP" "$RUNNER_TEMP/smoke"
+          codesign --verify --deep --strict "$RUNNER_TEMP/smoke/Popcorn-Time.app"
+          open -n "$RUNNER_TEMP/smoke/Popcorn-Time.app" \
+            --stdout "$RUNNER_TEMP/smoke/app.log" --stderr "$RUNNER_TEMP/smoke/app.log" \
+            --args --remote-debugging-port=9222
+          node .github/scripts/mac-smoke.js 9222 "dist-mac/smoke-${{ matrix.asset }}.png" 150
+          if pgrep -f "smoke/Popcorn-Time.app" >/dev/null; then
+            echo "app still running after the test"
+          else
+            echo "::error::app exited during the smoke test"; exit 1
+          fi
+
+      - name: App log
+        if: always()
+        run: |
+          tail -n 80 "$RUNNER_TEMP/smoke/app.log" 2>/dev/null || echo "(no log)"
+          pkill -f "smoke/Popcorn-Time.app" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: popcorn-time-${{ matrix.asset }}
+          path: dist-mac/
+          if-no-files-found: warn
