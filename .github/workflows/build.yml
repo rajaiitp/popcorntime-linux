@@ -3,6 +3,11 @@ name: Latest Build
 # Builds every platform on each push; a pushed tag (v*) also publishes the
 # packages to the GitHub release of that tag (a pre-release when the tag has
 # a suffix, e.g. v0.5.2-pre.2).
+#
+# Releasing: bump "version" in package.json, commit, then
+#   git tag -a v0.5.2-pre.3 -F notes.md   (first line = release title,
+#   git push user-upstream dev v0.5.2-pre.3   the rest = release notes)
+# The notes get .github/release-notes-footer.md (install help) appended.
 
 on:
   push:
@@ -162,6 +167,23 @@ jobs:
           GITHUB_CONTEXT: ${{ toJson(github) }}
         run: echo "$GITHUB_CONTEXT"
 
+      # before the download: checkout cleans untracked files in its folder
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: .github
+          persist-credentials: false
+
+      - name: Release notes from the tag message
+        id: notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="$(bash .github/scripts/release-notes.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/release-notes.md")"
+          echo "title=$title" >> "$GITHUB_OUTPUT"
+          echo "title: $title"
+          cat "$RUNNER_TEMP/release-notes.md"
+
       - uses: actions/download-artifact@v8
         with:
           path: artifacts
@@ -174,11 +196,11 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         with:
           allowUpdates: true
-          name: ${{ github.ref_name }}
+          # title and notes come from the annotated tag (see top of file);
+          # re-running a tag's release refreshes them from the tag again
+          name: ${{ steps.notes.outputs.title }}
+          bodyFile: ${{ runner.temp }}/release-notes.md
           # v1.2.3-pre.1 style tags are pre-releases
           prerelease: ${{ contains(github.ref_name, '-') }}
-          # keep hand-written notes and titles of an existing release
-          omitBodyDuringUpdate: true
-          omitNameDuringUpdate: true
           # packages only (no smoke-test screenshots)
           artifacts: "artifacts/*.zip,artifacts/*.deb,artifacts/*.AppImage,artifacts/*.exe"
