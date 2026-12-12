@@ -15,12 +15,41 @@
 
         initialize: function() {
             this.model.set('torrents', []);
+            this.model.set('loading', !this.model.get('quiet'));
             this.icons = App.Providers.get('Icons');
+            // the quality chips (QualitySelector) filter this list
+            this.listenTo(App.vent, 'torrentlist:filter', this.applyFilter);
         },
 
         onAttach: function () {
             this.model.set('torrents', []);
-            this.model.get('promise').then((data) => this.updateTorrents(data));
+            this.model.get('promise')
+                .then((data) => this.updateTorrents(data || []))
+                .catch((error) => {
+                    win.warn('Source list failed:', error);
+                    this.model.set({loading: false, torrents: []});
+                    this.render();
+                    this.applyFilter();
+                });
+        },
+
+        // Show only rows of the selected quality ("all" shows every row);
+        // sources without a recognised quality count as "Unknown".
+        applyFilter: function (filter) {
+            filter = String(filter || App.torrentListFilter || 'all').toLowerCase();
+            const normalize = (quality) => {
+                quality = String(quality || 'Unknown').toLowerCase();
+                return quality === '4k' ? '2160p' : quality;
+            };
+            const torrents = this.model.get('torrents');
+            let shown = 0;
+            this.$('tr.item-row').each((i, row) => {
+                const torrent = torrents[$(row).data('key')];
+                const match = filter === 'all' || normalize(torrent && torrent.quality) === filter;
+                $(row).toggle(match);
+                shown += match ? 1 : 0;
+            });
+            this.$('tr.no-match').toggle(!this.model.get('quiet') && !this.model.get('loading') && shown === 0);
         },
 
         updateTorrents: function (torrents) {
@@ -32,8 +61,9 @@
                     .catch((error) => { !torrent.icon ? torrent.icon = '/src/app/images/icons/' + torrent.provider + '.png' : null; }));
             }
             Promise.all(loadIcons).then((data) => {
-                this.model.set('torrents', torrents);
+                this.model.set({loading: false, torrents: torrents});
                 this.render();
+                this.applyFilter();
                 this.$('.tooltipped').tooltip({
                     delay: {
                         'show': 1200,
@@ -43,7 +73,6 @@
                 if ($('.loading .maximize-icon').is(':visible') || $('.player .maximize-icon').is(':visible')) {
                     $('#torrent-list .item-row, #torrent-show-list .item-row, #torrent-list .item-play, #torrent-show-list .item-play').addClass('disabled').prop('disabled', true);
                 }
-                $('.show-all-torrents').removeClass('fas fa-spinner fa-spin').html(i18n.__('less...'));
             });
         },
 

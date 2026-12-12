@@ -9,7 +9,6 @@
         className: 'shows-container-contain',
 
         ui: {
-            showTorrents: '.show-all-torrents',
             startStreaming: '#watch-now',
             bookmarkIcon: '.sha-bookmark',
             seasonTab: '.sd-seasons'
@@ -21,7 +20,6 @@
             'click .watched': 'toggleWatched',
             'click #watch-now': 'startStreaming',
             'click #download-torrent': 'downloadTorrent',
-            'click #show-all-torrents': 'showAllTorrents',
             'click .close-icon': 'closeDetails',
             'click .tab-season': 'clickSeason',
             'click .tab-episode': 'clickEpisode',
@@ -177,6 +175,8 @@
                         provider: showProvider,
                         promise: showProvider.torrents(this.model.get('imdb_id'), info.locale),
                         select: true,
+                        // unlabelled whole-series list: no spinner or "no results"
+                        quiet: true,
                     }),
                 });
                 this.getRegion('torrentShowList').show(torrentShowList);
@@ -209,9 +209,9 @@
             } else {
                 this.ui.bookmarkIcon.removeClass('selected');
             }
-            // Sources (Torrentio included) are open by default instead of
-            // waiting for "more..."; the lists load once an episode is
-            // selected (see selectEpisode). "less..." still collapses them.
+            // Sources (Torrentio included) are always listed, filtered by the
+            // quality chips; the lists load once an episode is selected (see
+            // selectEpisode).
             this.model.set('showTorrents', !!this.model.get('showTorrentsMore'));
             this.showListLoaded = false;
 
@@ -846,9 +846,6 @@
             }
             _this.loadEpisodeTorrentioSources(selectedEpisode);
 
-            if (_this.model.get('showTorrents')) {
-                _this.ui.showTorrents.addClass('active fas fa-spinner fa-spin').html('');
-            }
             App.vent.trigger('update:torrents', _this.model.get('showTorrents') ? {
                 locale: _this.model.get('contextLocale'),
                 // the first selection also loads the whole-series list
@@ -1061,19 +1058,6 @@
 
         refreshPlayerList: function (e) {
             Common.refreshPlayerList(e);
-        },
-
-        showAllTorrents: function() {
-            const show = !this.model.get('showTorrents');
-            this.model.set('showTorrents', show);
-            if (show) {
-                this.ui.showTorrents.addClass('active fas fa-spinner fa-spin').html('');
-            } else {
-                this.ui.showTorrents.removeClass('active fa-spinner fa-spin').html(i18n.__('more...'));
-            }
-            App.vent.trigger('update:torrents', show ? {
-                locale: this.model.get('contextLocale'),
-            } : null);
         },
 
         onBeforeDestroy: function () {

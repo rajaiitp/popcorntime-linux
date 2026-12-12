@@ -5,7 +5,6 @@
   App.View.PlayControl = Marionette.View.extend({
     template: '#play-control-tpl',
     ui: {
-      showTorrents: '.show-all-torrents',
       bookmarkIcon: '.favourites-toggle',
       watchedIcon: '.watched-toggle'
     },
@@ -13,7 +12,6 @@
       'click #watch-now': 'startStreaming',
       'click #watch-trailer': 'playTrailer',
       'click #download-torrent': 'downloadTorrent',
-      'click #show-all-torrents': 'showAllTorrents',
       'click .favourites-toggle': 'toggleFavourite',
       'click .playerchoicemenu li a': 'selectPlayer',
       'click .playerchoicehelp': 'showPlayerList',
@@ -72,12 +70,13 @@
       this.setUiStates();
       this.model.on('change:langs', this.loadAudioDropdown.bind(this));
       this.model.on('change:subtitle', this.loadSubDropdown.bind(this));
-      this.model.set('showTorrents', false);
-      this.ui.showTorrents.show();
-      // Open the full source list (Torrentio included) straight away instead
-      // of waiting for "more..."; "less..." still collapses it.
-      if (this.model.get('showTorrentsMore') && this.audio_selected) {
-        this.showAllTorrents();
+      // The full source list (Torrentio included) is always shown; the
+      // quality chips filter it. Audio language changes reload it.
+      if (this.model.get('showTorrentsMore')) {
+        this.model.set('showTorrents', true);
+        if (this.audio_selected) {
+          App.vent.trigger('update:torrents', this.audio_selected);
+        }
       }
 
       $('.playerchoicerefresh, .playerchoicehelp').tooltip({html: true, delay: {'show': 800,'hide': 100}});
@@ -358,17 +357,6 @@
 
     refreshPlayerList: function (e) {
       Common.refreshPlayerList(e);
-    },
-
-    showAllTorrents: function() {
-      const show = !this.model.get('showTorrents');
-      this.model.set('showTorrents', show);
-      if (show) {
-        this.ui.showTorrents.addClass('active fas fa-spinner fa-spin').html('');
-      } else {
-        this.ui.showTorrents.removeClass('active fas fa-spinner fa-spin').html(i18n.__('more...'));
-      }
-      App.vent.trigger('update:torrents', show ? this.audio_selected : null);
     },
 
     onBeforeDestroy: function() {

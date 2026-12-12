@@ -1,4 +1,5 @@
 <div class="sdow-quality">
+    <div class="qall"><%= i18n.__("All") %></div>
     <% _.each(sortedTorrents, function(torrent, key) { %>
         <% if (!torrent) { %>
         <div class="disabled"><%=key %></div>
