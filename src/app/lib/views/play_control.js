@@ -74,6 +74,11 @@
       this.model.on('change:subtitle', this.loadSubDropdown.bind(this));
       this.model.set('showTorrents', false);
       this.ui.showTorrents.show();
+      // Open the full source list (Torrentio included) straight away instead
+      // of waiting for "more..."; "less..." still collapses it.
+      if (this.model.get('showTorrentsMore') && this.audio_selected) {
+        this.showAllTorrents();
+      }
 
       $('.playerchoicerefresh, .playerchoicehelp').tooltip({html: true, delay: {'show': 800,'hide': 100}});
 

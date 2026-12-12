@@ -165,6 +165,7 @@
             if (!info) {
                 this.getRegion('torrentList').empty();
                 this.getRegion('torrentShowList').empty();
+                this.showListLoaded = false;
                 return;
             }
             const showProvider = App.Config.getProviderForType('tvshow')[0];
@@ -179,6 +180,7 @@
                     }),
                 });
                 this.getRegion('torrentShowList').show(torrentShowList);
+                this.showListLoaded = true;
             }
             const episode = this.model.get('selectedEpisode');
             this.getRegion('torrentList').empty();
@@ -207,7 +209,11 @@
             } else {
                 this.ui.bookmarkIcon.removeClass('selected');
             }
-            this.model.set('showTorrents', false);
+            // Sources (Torrentio included) are open by default instead of
+            // waiting for "more..."; the lists load once an episode is
+            // selected (see selectEpisode). "less..." still collapses them.
+            this.model.set('showTorrents', !!this.model.get('showTorrentsMore'));
+            this.showListLoaded = false;
 
             this.loadAudioDropdown();
             this.getRegion('qualitySelector').empty();
@@ -840,9 +846,13 @@
             }
             _this.loadEpisodeTorrentioSources(selectedEpisode);
 
-            App.vent.trigger('update:torrents', this.model.get('showTorrents') ? {
-                locale: this.model.get('contextLocale'),
-                episodeOnly: true,
+            if (_this.model.get('showTorrents')) {
+                _this.ui.showTorrents.addClass('active fas fa-spinner fa-spin').html('');
+            }
+            App.vent.trigger('update:torrents', _this.model.get('showTorrents') ? {
+                locale: _this.model.get('contextLocale'),
+                // the first selection also loads the whole-series list
+                episodeOnly: !!_this.showListLoaded,
             } : null);
         },
 
