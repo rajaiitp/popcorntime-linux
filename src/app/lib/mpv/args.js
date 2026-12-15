@@ -187,6 +187,19 @@ function findYtdl(isExecutable, platform = process.platform, env = process.env) 
     return null;
 }
 
+// mpv's version from its --version line ('mpv v0.41.0 ...', 'mpv 0.32.0', git builds):
+// [major, minor], or null when it can't be read.
+function parseVersion(line) {
+    const m = /^mpv v?(\d+)\.(\d+)/.exec(String(line || ''));
+    return m ? [Number(m[1]), Number(m[2])] : null;
+}
+
+// Whether that mpv is at least MAJOR.MINOR (an unreadable version counts as new).
+function atLeast(line, major, minor) {
+    const v = parseVersion(line);
+    return !v || v[0] > major || (v[0] === major && v[1] >= minor);
+}
+
 // Extra mpv options from POPCORN_MPV_OPTIONS, space-separated ("--hwdec=no --ao=null"):
 // for testing, or a setup the app's mpv config doesn't suit. Only --options are taken.
 function extraOptions(env = process.env) {
@@ -202,4 +215,5 @@ function embedEnv(env = process.env) {
 }
 
 module.exports = { socketPath, volumePercent, subtitleStyle, buildArgs, fileArgs,
-                   bundledMpvRuns, candidates, findMpv, findYtdl, extraOptions, embedEnv, YTDL_FORMAT };
+                   bundledMpvRuns, candidates, findMpv, findYtdl, extraOptions, embedEnv, YTDL_FORMAT,
+                   parseVersion, atLeast };

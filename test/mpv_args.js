@@ -93,4 +93,12 @@ assert.deepStrictEqual(a.extraOptions({}), []);
 const env = a.embedEnv({ WAYLAND_DISPLAY: 'wayland-1', DISPLAY: ':0', HOME: '/h' });
 assert.deepStrictEqual(env, { DISPLAY: ':0', HOME: '/h' });
 
+// versions: the lifeline option needs mpv 0.34
+assert.deepStrictEqual(a.parseVersion('mpv v0.41.0 Copyright © 2000-2025'), [0, 41]);
+assert.deepStrictEqual(a.parseVersion('mpv 0.32.0 Copyright'), [0, 32]);
+assert.deepStrictEqual(a.parseVersion('mpv v0.38.0-617-gdeadbeef'), [0, 38]);
+assert.strictEqual(a.parseVersion('weird'), null);
+assert.ok(a.atLeast('mpv v0.34.0', 0, 34) && a.atLeast('mpv v1.0.0', 0, 34) && a.atLeast(undefined, 0, 34));
+assert.ok(!a.atLeast('mpv 0.33.1', 0, 34));
+
 console.log('mpv args: ok');

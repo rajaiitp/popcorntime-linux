@@ -111,7 +111,7 @@ const PROBE = `(() => {
 const DEEP = `(async () => {
   const out = { native: {}, torrentio: null, mpv: null };
   try {
-    const d = App.Device.Collection.findWhere({ id: 'mpv' });
+    const d = App.Device.Collection.findWhere({ type: 'mpv' }); // the 'local' (Popcorn Time) player
     const sel = App.Device.Collection.selected;
     out.mpv = d ? { path: d.get('path'), bundled: d.get('bundled'), version: d.get('version'),
                     selected: sel ? sel.get('id') : null } : 'not found';
@@ -170,7 +170,7 @@ const DEEP = `(async () => {
   }
   const nativeFailed = Object.entries(deep.native).filter(([, v]) => v !== 'ok');
   const mpv = deep.mpv;
-  const mpvOk = mpv && typeof mpv === 'object' && mpv.bundled === true && mpv.selected === 'mpv';
+  const mpvOk = mpv && typeof mpv === 'object' && mpv.bundled === true && mpv.selected === 'local';
   const torrentioOk = typeof deep.torrentio === 'number' && deep.torrentio > 0;
 
   // let posters paint before the screenshot

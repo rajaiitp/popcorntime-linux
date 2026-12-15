@@ -145,6 +145,7 @@
             if (reuse) {
                 this.loadInto(item);
             } else {
+                this.mpvVersion = device.get('version');
                 this.launch(device.get('path'), item);
             }
         }
@@ -187,7 +188,7 @@
                 wid: wid,
                 configDir: CONFIG_DIR,
                 ytdlPath: mpvArgs.findYtdl(isExecutable),
-                lifelineFd: 3,
+                lifelineFd: mpvArgs.atLeast(this.mpvVersion, 0, 34) ? 3 : null, // --input-ipc-client: mpv 0.34+
                 extra: mpvArgs.extraOptions()
             });
             win.info('mpv: launching', mpvPath, args.join(' '));
