@@ -54,7 +54,7 @@ done
 
 status=0
 # mpv_trailer needs YouTube: only with PT_E2E_NETWORK=1. mpv_app_killed kills the instance: last
-tests="mpv_in_window mpv_playback builtin_player mpv_next_episode mpv_remote"
+tests="mpv_in_window mpv_playback builtin_player mpv_next_episode mpv_remote mpv_metadata"
 [ "${PT_E2E_NETWORK:-0}" = 1 ] && tests="$tests mpv_trailer"
 for t in $tests mpv_app_killed; do
   echo "=== $t"

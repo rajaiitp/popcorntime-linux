@@ -307,6 +307,54 @@
             this.addExtraSubtitles(this.stream);
             this.updateButtons();
             this.emitStatus();
+            if (first && this.stream.get('metadataCheckRequired')) {
+                setTimeout(() => this.askMetadata(), 1000);
+            }
+        }
+
+        // A local file whose title the app guessed: ask if it's right (the old player's
+        // "Currently watching" box). Inside the app window only: the menu is uosc's.
+        askMetadata() {
+            var m = this.stream;
+            if (!this.embedded || !this.alive() || !m || !m.get('metadataCheckRequired')) {
+                return;
+            }
+            var parts = (m.get('title') || '').split(/\s-\s/);
+            var what = m.get('episode') ? parts[0] + ', ' + i18n.__('Season %s', m.get('season')) + ', ' +
+                i18n.__('Episode %s', m.get('episode')) + (parts[2] ? ': ' + parts[2] : '')
+                : m.get('title') + (m.get('year') ? ' (' + m.get('year') + ')' : '');
+            this.uosc('open-menu', {
+                type: 'popcorn-metadata',
+                title: i18n.__('Currently watching') + ': ' + what,
+                items: [
+                    { title: i18n.__('Correct'), value: 'script-message popcorn-metadata yes' },
+                    { title: i18n.__('No, it\'s not that'), value: 'script-message popcorn-metadata no' }
+                ]
+            });
+        }
+
+        // "No, it's not that": play on as a plain file, without the guessed title's Trakt
+        // scrobbles, watched mark and subtitles (a subtitle file found next to it stays).
+        wrongMetadata() {
+            var m = this.stream;
+            if (!m || !this.alive()) {
+                return;
+            }
+            this.session.scrobble('stop', this.time, this.duration);
+            var title = m.get('filename') || path.basename(String(m.get('src') || ''));
+            var subs = m.get('subtitle') || {};
+            m.set({
+                imdb_id: false, cover: false, title: title, season: false, episode: false,
+                tvdb_id: false, episode_id: false, metadataCheckRequired: false,
+                subtitle: subs.local ? { local: subs.local } : {}
+            });
+            var ipc = this.ipc;
+            ipc.set('force-media-title', title).catch(() => {});
+            ipc.get('track-list').then((tracks) => (tracks || []).filter((t) => t.type === 'sub' && t.external &&
+                !(subs.local && t['external-filename'] === subs.local))
+                .forEach((t) => ipc.command(['sub-remove', t.id]).catch(() => {})))
+                .catch(() => {});
+            this.updateButtons();
         }
 
         onFullscreen() {
@@ -462,6 +510,8 @@
                     return this.openSubtitleMenu();
                 case 'popcorn-sub-lang':
                     return this.loadSubtitleLang(this.stream, args[1], true);
+                case 'popcorn-metadata':
+                    return args[1] === 'no' && this.wrongMetadata();
             }
             if (args[0] === 'popcorn-next' && this.session && this.session.nextEpisode()) {
                 this.finishItem();

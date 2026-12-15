@@ -33,14 +33,15 @@ class PlaybackSession {
     }
 
     // 'movie', 'episode', or undefined (a trailer, or a file nothing is known about)
+    // (ids are false once the user says a guessed title is wrong)
     kind() {
-        if (this.get('tvdb_id') === undefined) {
-            if (this.get('type') === 'video/youtube' || this.get('imdb_id') === undefined) {
-                return undefined;
-            }
-            return 'movie';
+        if (this.isTrailer()) {
+            return undefined;
         }
-        return 'episode';
+        if (this.get('tvdb_id')) {
+            return 'episode';
+        }
+        return this.get('imdb_id') ? 'movie' : undefined;
     }
 
     traktId() {

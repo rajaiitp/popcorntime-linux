@@ -33,6 +33,8 @@ function deps(settings, extra) {
     assert.strictEqual(new PlaybackSession(new Model({ imdb_id: 'tt1', tvdb_id: 5 }), deps()).kind(), 'episode');
     assert.strictEqual(new PlaybackSession(new Model({}), deps()).kind(), undefined);
     assert.strictEqual(new PlaybackSession(new Model({ imdb_id: 'tt1', type: 'video/youtube' }), deps()).kind(), undefined);
+    // a guessed title the user said is wrong: ids set to false
+    assert.strictEqual(new PlaybackSession(new Model({ imdb_id: false, tvdb_id: false, episode_id: false }), deps()).kind(), undefined);
 
     // a trailer shares its movie's title: it neither resumes at nor overwrites the movie's point
     let td = deps({ lastWatchedTitle: 'Film', lastWatchedTime: 1800 });
