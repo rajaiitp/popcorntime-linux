@@ -57,7 +57,7 @@
                         resolve(fpath+ext);
                     } else if (fzip) {
                         try {
-                            var zip = new AdmZip(fpath),
+                            var zip = new AdmZip(fpath + ext),
                                 zipEntries = zip.getEntries();
                             zip.extractAllTo( /*target path*/ fpath, /*overwrite*/ true);
                             fs.unlink(fpath+ext, function (err) {});
@@ -174,6 +174,9 @@
     });
 
     App.Subtitles = {
-        Generic: new Subtitles()
+        Generic: new Subtitles(),
+        // {url, path (the video file's), lang} -> Promise<local .srt path>; used by the mpv
+        // player for languages besides the default one
+        downloadFromUrl: downloadFromUrl
     };
 })(window.App);

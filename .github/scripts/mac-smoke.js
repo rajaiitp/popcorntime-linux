@@ -5,9 +5,11 @@
 // Connects over the Chrome DevTools Protocol, accepts the first-run
 // disclaimer, waits for the movie catalog to render, loads the native torrent
 // modules inside the app, asks the Torrentio provider for a movie's sources,
-// and saves a screenshot of the app window. Exits non-zero if the window never
-// loads or a native module fails to load; an empty catalog or no Torrentio
-// sources are reported as warnings (they depend on outside services).
+// checks which mpv the app found, and saves a screenshot of the app window.
+// Exits non-zero if the window never loads or a native module fails to load,
+// or (with MPV_EXPECT=bundled) if the app isn't using its bundled mpv as the
+// default player; an empty catalog or no Torrentio sources are reported as
+// warnings (they depend on outside services).
 //
 // Usage: node .github/scripts/mac-smoke.js <port> <screenshot.png> [catalogTimeoutSec]
 
@@ -107,7 +109,15 @@ const PROBE = `(() => {
 // Platform-specific parts: native addons (prebuilt per OS/arch) and the
 // Torrentio fallback provider added by the patch (Dune, tt1160419).
 const DEEP = `(async () => {
-  const out = { native: {}, torrentio: null };
+  const out = { native: {}, torrentio: null, mpv: null };
+  try {
+    const d = App.Device.Collection.findWhere({ id: 'mpv' });
+    const sel = App.Device.Collection.selected;
+    out.mpv = d ? { path: d.get('path'), bundled: d.get('bundled'), version: d.get('version'),
+                    selected: sel ? sel.get('id') : null } : 'not found';
+  } catch (e) {
+    out.mpv = 'FAIL: ' + String(e.message).slice(0, 160);
+  }
   for (const m of ['utp-native', 'bufferutil', 'utf-8-validate']) {
     try { require(m); out.native[m] = 'ok'; }
     catch (e) { out.native[m] = 'FAIL: ' + String(e.message).slice(0, 160); }
@@ -159,6 +169,8 @@ const DEEP = `(async () => {
     await sleep(10000);
   }
   const nativeFailed = Object.entries(deep.native).filter(([, v]) => v !== 'ok');
+  const mpv = deep.mpv;
+  const mpvOk = mpv && typeof mpv === 'object' && mpv.bundled === true && mpv.selected === 'mpv';
   const torrentioOk = typeof deep.torrentio === 'number' && deep.torrentio > 0;
 
   // let posters paint before the screenshot
@@ -176,6 +188,7 @@ const DEEP = `(async () => {
     `| Movie catalog cards | ${state.items || 0} |`,
     `| Native modules | ${Object.entries(deep.native).map(([k, v]) => k + ' ' + v).join(', ')} |`,
     `| Torrentio streams (Dune) | ${deep.torrentio} |`,
+    `| mpv | ${typeof mpv === 'object' && mpv ? `${mpv.version} (${mpv.bundled ? 'bundled' : mpv.path}), selected player: ${mpv.selected}` : mpv} |`,
     `| Notice shown | ${state.notice || '-'} |`
   ].join('\n');
   console.log(summary);
@@ -189,6 +202,10 @@ const DEEP = `(async () => {
   }
   if (nativeFailed.length) {
     console.error('::error::native module failed to load: ' + nativeFailed.map(([k]) => k).join(', '));
+    process.exit(1);
+  }
+  if (process.env.MPV_EXPECT === 'bundled' && !mpvOk) {
+    console.error('::error::the app is not using its bundled mpv as the default player: ' + JSON.stringify(mpv));
     process.exit(1);
   }
   if (!(state.items > 0)) {

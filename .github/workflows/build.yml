@@ -84,6 +84,14 @@ jobs:
           yarn
           yarn gulp dist --platforms=${{ matrix.platform }} --nwVersion=${{ matrix.nwjs }}
 
+      # Unit tests, plus the mpv player driven for real (headless) on the distro's mpv
+      - name: Unit tests (with mpv)
+        if: matrix.os == 'ubuntu-latest' && matrix.nwjs == '0.86.0'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends mpv ffmpeg
+          yarn test
+
       # gulp dist logs packaging errors without failing, so check the outputs
       - name: Check packages
         shell: bash

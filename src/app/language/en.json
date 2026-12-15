@@ -607,5 +607,12 @@
 	"No watched items found...": "No watched items found...",
 	"Health Medium": "Health Medium",
 	"Science-Fiction": "Science-Fiction",
-	"Superhero": "Superhero"
+	"Superhero": "Superhero",
+	"mpv could not start": "mpv could not start",
+	"mpv could not play this stream": "mpv could not play this stream",
+	"Its log is at %s": "Its log is at %s",
+	"Next: %s. Ctrl+N plays it now, Ctrl+X cancels": "Next: %s. Ctrl+N plays it now, Ctrl+X cancels",
+	"Next episode cancelled": "Next episode cancelled",
+	"Loading the next episode…": "Loading the next episode…",
+	"Next: %s": "Next: %s"
 }

@@ -149,6 +149,7 @@ Settings.playNextEpisodeAuto = false;
 Settings.preloadNextEpisodeTime = 1;
 Settings.activateLoCtrl = false;
 Settings.chosenPlayer = 'local';
+Settings.mpvDefaultApplied = false; // once: mpv becomes the default player when found
 Settings.shows_default_quality = '1080p';
 Settings.movies_default_quality = '1080p';
 Settings.playerVolume = '1';

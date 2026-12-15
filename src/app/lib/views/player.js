@@ -91,16 +91,17 @@
             });
         },
 
-        isMovie: function () {
-            if (this.model.get('tvdb_id') === undefined) {
-                if (this.model.get('type') === 'video/youtube' || this.model.get('imdb_id') === undefined) {
-                    return undefined;
-                } else {
-                    return 'movie';
-                }
-            } else {
-                return 'episode';
+        // Resume, Trakt, watched and next episode live in a player-independent session
+        // (lib/playback/session.js), shared with the mpv player.
+        getSession: function () {
+            if (!this.session) {
+                this.session = App.PlaybackSession.create(this.model);
             }
+            return this.session;
+        },
+
+        isMovie: function () {
+            return this.getSession().kind();
         },
 
         updateDownloadSpeed: function () {
@@ -207,21 +208,8 @@
 
             this.sendToTrakt('stop');
 
-            var type = this.isMovie();
-            if (type === 'episode') {
-                type = 'show';
-            }
-            if (this.video.currentTime() / this.video.duration() >= 0.8 && type !== undefined && this.model.get('metadataCheckRequired') !== false) {
-                App.vent.trigger(type + ':watched', this.model.attributes, 'database');
-            }
-
-            // remember position
-            if (this.video.currentTime() / this.video.duration() < 0.8) {
-                AdvSettings.set('lastWatchedTitle', this.model.get('title'));
-                AdvSettings.set('lastWatchedTime', this.video.currentTime() - 5);
-            } else {
-                AdvSettings.set('lastWatchedTime', false);
-            }
+            // mark as watched, or remember the position
+            this.getSession().close(this.video.currentTime(), this.video.duration());
 
             this.ui.pause.dequeue();
             this.ui.play.dequeue();
@@ -253,10 +241,7 @@
             if (this.isMovie() === 'episode' && this.next_episode_model) {
                 if ((!Settings.preloadNextEpisodeTime || (this.video.duration() - this.video.currentTime() < Settings.preloadNextEpisodeTime * 60)) && this.video.currentTime() > 30) {
                     if (!this.autoplayisshown) {
-                        if (Settings.preloadNextEpisodeTime && !this.precachestarted) {
-                            App.vent.trigger('stream:start', this.next_episode_model, 'preload');
-                            this.precachestarted = true;
-                        }
+                        this.getSession().preloadIfDue(this.video.currentTime(), this.video.duration());
                         if ((this.video.duration() - this.video.currentTime()) < 60) {
                             var playingNext = $('.playing_next');
                             this.autoplayisshown = true;
@@ -327,14 +312,12 @@
             this.player.volume(Settings.playerVolume);
 
             // resume position
-            if (Settings.lastWatchedTitle === this.model.get('title') && Settings.lastWatchedTime > 0) {
-                var position = Settings.lastWatchedTime;
+            var position = this.getSession().resumeLocal();
+            if (position > 0) {
                 win.info('Resuming position to', position.toFixed(), 'secs');
                 this.player.currentTime(position);
-            } else if (Settings.traktPlayback) {
-                var type = this.isMovie();
-                var id = type === 'movie' ? this.model.get('imdb_id') : this.model.get('episode_id');
-                App.Trakt.getPlayback(type, id).then(function (position_percent) {
+            } else {
+                this.getSession().resumeTrakt().then(function (position_percent) {
                     var total = this.video.duration();
                     var position = (position_percent / 100) * total | 0;
                     if (position > 0) {
@@ -447,7 +430,6 @@
             });
 
             if (this.model.get('torrentModel') && this.model.get('torrentModel').get('auto_play')) {
-                this.precachestarted = false;
                 this.autoplayisshown = false;
                 this.next_episode_model = false;
 
@@ -541,7 +523,7 @@
             // Local subtitle hack
             App.vent.on('customSubtitles:added', function (subpath) {
                 var currentTime = 0;
-                try { currentTime = that.video.currentTime(); } catch (error) {};
+                try { currentTime = that.video.currentTime(); } catch (error) {}
                 that.customSubtitles = {
                     subPath: subpath,
                     added_at: Date.now(),
@@ -627,10 +609,7 @@
                 return;
             }
 
-            var type = this.isMovie();
-            var id = type === 'movie' ? this.model.get('imdb_id') : this.model.get('episode_id');
-            var progress = this.video.currentTime() / this.video.duration() * 100 | 0;
-            App.Trakt.scrobble(method, type, id, progress);
+            this.getSession().scrobble(method, this.video.currentTime(), this.video.duration());
         },
 
         playNextNow: function () {
@@ -650,42 +629,7 @@
             this.model.get('torrentModel').set('auto_play', false);
         },
         processNext: function () {
-            var torrentModel = this.model.get('torrentModel');
-            var episodes = torrentModel.get('episodes');
-
-            if (torrentModel.get('auto_id') !== episodes[episodes.length - 1]) {
-
-                var auto_play_data = torrentModel.get('auto_play_data');
-                var current_quality = torrentModel.get('quality');
-                var tvdb = torrentModel.get('tvdb_id');
-                var auto_id = torrentModel.get('auto_id');
-                var idx;
-
-                _.find(auto_play_data, function (data, dataIdx) {
-                    if (data.id === auto_id) {
-                        idx = dataIdx;
-                        return true;
-                    }
-                });
-                var next_episode = auto_play_data[idx + 1];
-
-                next_episode.auto_play = true;
-                next_episode.auto_id = parseInt(next_episode.season) * 100 + parseInt(next_episode.episode);
-                next_episode.tvdb_id = tvdb;
-                next_episode.auto_play_data = auto_play_data;
-                next_episode.episodes = episodes;
-                next_episode.quality = current_quality;
-
-                if (next_episode.torrents[current_quality] !== undefined && next_episode.torrents[current_quality].url) {
-                    next_episode.torrent = next_episode.torrents[current_quality].url;
-                    next_episode.file_name = next_episode.torrents[current_quality].file || '';
-                } else {
-                    next_episode.torrent = next_episode.torrents[next_episode.torrents.constructor.length - 1].url; //select highest quality available if user selected not found
-                    next_episode.file_name = next_episode.torrents[next_episode.torrents.constructor.length - 1].file || '';
-                }
-
-                this.next_episode_model = new Backbone.Model(next_episode);
-            }
+            this.next_episode_model = this.getSession().nextEpisode() || false;
         },
 
         remainingTime: function () {

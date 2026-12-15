@@ -54,13 +54,7 @@
             subswitch: '--set-subtitle ',
             fs: '--action window/enter-fs'
         },
-        'mpv': {
-            type: 'mpv',
-            switches: '--no-terminal',
-            subswitch: '--sub-file=',
-            fs: '--fs',
-            filenameswitch: '--force-media-title='
-        },
+        // mpv has its own device (lib/device/mpv.js), driven over IPC
         'mpvnet': {
             type: 'mpvnet',
             switches: '--no-terminal',
@@ -159,6 +153,27 @@
         return players[name].fs || '';
     }
 
+    // Split a switches string into arguments: whitespace separates, double quotes group.
+    function splitArgs(str) {
+        var out = [], re = /"([^"]*)"|(\S+)/g, m;
+        while ((m = re.exec(str || '')) !== null) {
+            out.push(m[1] !== undefined ? m[1] : m[2]);
+        }
+        return out;
+    }
+
+    // An option and its value: '--sub-file=' joins them, '-sub ' (trailing space) keeps two
+    // arguments, '' means the bare value.
+    function optionArgs(sw, value) {
+        if (!sw) {
+            return [value];
+        }
+        if (/\s$/.test(sw)) {
+            return splitArgs(sw).concat([value]);
+        }
+        return [sw + value];
+    }
+
     class ExtPlayer extends App.Device.Loaders.Device {
         constructor(attrs) {
             super(Object.assign({
@@ -168,65 +183,99 @@
         }
 
         play(streamModel) {
-            // "" So it behaves when spaces in path
-            var cmd = '', cmdPath = '', cmdSwitch = '', cmdSub = '', cmdFs = '', cmdFilename = '', cmdUrl = '';
+            // Arguments are passed as a list (no shell), so file names can't break the command.
+            var id = this.get('id');
             var url = streamModel.attributes.src;
-            
-            // A conditional check to see if VLC was installed via flatpak
-            this.get('path').includes('/flatpak/app/org.videolan.VLC/') ? cmdPath = '/usr/bin/flatpak run org.videolan.VLC ' : cmdPath += path.normalize('"' + this.get('path') + '" ');
-            
-            cmdSwitch += getPlayerSwitches(this.get('id')) + ' ';
+            var cmd = this.get('path'), pre = [];
+            // VLC installed with Flatpak
+            if (cmd.includes('/flatpak/app/org.videolan.VLC/')) {
+                cmd = '/usr/bin/flatpak';
+                pre = ['run', 'org.videolan.VLC'];
+            }
+            var switches = splitArgs(getPlayerSwitches(id));
 
+            var subArgs = [];
             var subtitle = streamModel.attributes.subFile || '';
             if (subtitle !== '') {
-                if (this.get('id') === 'MPlayer OSX Extended') {
+                if (id === 'MPlayer OSX Extended') {
                     //detect charset
                     var dataBuff = fs.readFileSync(subtitle);
-                    //var targetEncodingCharset = 'utf8';
                     var detectedEncoding = charsetDetect.detect(dataBuff).encoding;
                     if (detectedEncoding.toLowerCase() === 'utf-8') {
-                        cmdSub += '-utf8 ';
+                        subArgs.push('-utf8');
                     }
                 }
-                cmdSub += getPlayerSubSwitch(this.get('id')) + '"' + subtitle + '" ';
+                subArgs = subArgs.concat(optionArgs(getPlayerSubSwitch(id), subtitle));
             }
-            if (getPlayerFS(this.get('id')) !== '') {
-                // Start player fullscreen if available and asked
-                if (Settings.alwaysFullscreen) {
-                    cmdFs += getPlayerFS(this.get('id')) + ' ';
-                }
-            }
-            if (getPlayerFilenameSwitch(this.get('id')) !== '') {
+            // Start player fullscreen if available and asked
+            var fsArgs = getPlayerFS(id) !== '' && Settings.alwaysFullscreen ? splitArgs(getPlayerFS(id)) : [];
+            var nameArgs = [];
+            if (getPlayerFilenameSwitch(id) !== '') {
                 var videoFile = streamModel.attributes.torrentModel.get('video_file');
-                cmdFilename += videoFile ? (getPlayerFilenameSwitch(this.get('id')) + '"' + videoFile.name + '" ') : '';
+                nameArgs = videoFile ? optionArgs(getPlayerFilenameSwitch(id), videoFile.name) : [];
             }
-            cmdUrl += getPlayerUrlSwitch(this.get('id')) + url;
+            var urlArgs = optionArgs(getPlayerUrlSwitch(id), url);
             // BSPlayer need to receive arguments in specific order (1st: url, 2nd: sub, ...)
-            if (this.get('id') === 'BSPlayer') {
-                cmd += cmdPath + '"' + cmdUrl + '" ' + cmdSub + cmdFs + cmdSwitch;
-            } else {
-                cmd += cmdPath + cmdSwitch + cmdSub + cmdFs + cmdFilename + cmdUrl;
-            }
-            win.info('Launching External Player: ' + cmd);
-            child.exec(cmd, function (error, stdout, stderr) {
-                if (streamModel.attributes.device.id === 'Bomi') {
-                    // don't stop on exit, because Bomi could be already running in background and the command ends while the stream should continue
+            var args = id === 'BSPlayer' ? urlArgs.concat(subArgs, fsArgs, switches)
+                : switches.concat(subArgs, fsArgs, nameArgs, urlArgs);
+            args = pre.concat(args);
+            win.info('Launching External Player: ' + cmd + ' ' + JSON.stringify(args));
+            var self = this;
+            var proc = child.spawn(cmd, args, { stdio: 'ignore' });
+            this.proc = proc;
+            this.stoppedByApp = false;
+            var ended = false;
+            var onEnd = function () {
+                if (ended) {
+                    return;
+                }
+                ended = true;
+                if (self.proc === proc) {
+                    self.proc = null;
+                }
+                if (id === 'Bomi' || self.stoppedByApp) {
+                    // Bomi may hand the file to an instance already running and exit at once;
+                    // after Stop in the app, the app has closed the stream itself
                     return;
                 }
                 App.vent.trigger('player:close');
                 App.vent.trigger('stream:stop');
                 App.vent.trigger('preload:stop');
+            };
+            proc.on('error', function (err) {
+                win.error('External player could not start:', err);
+                onEnd();
             });
+            proc.on('exit', onEnd);
         }
 
         pause() {}
 
-        stop() {}
-
         unpause() {}
 
+        // The app's Stop/Cancel closes the player too.
+        stop() {
+            this.stoppedByApp = true;
+            if (this.proc && this.proc.exitCode === null) {
+                this.proc.kill();
+            }
+        }
+
+        // These players can't be controlled once started; the app's buttons do nothing.
+        forward() {}
+
+        backward() {}
+
+        seekBy() {}
+
+        seekTo() {}
+
+        seekPercentage() {}
+
+        updateStatus() {}
+
         static scan() {
-            let searchPaths = []
+            let searchPaths = [];
 
             let addPath = function (path) {
                 if (fs.existsSync(path)) {
@@ -244,6 +293,10 @@
                     break;
                 case 'darwin':
                     process.env.PATH.split(path.delimiter).forEach(addPath); //for brew
+                    // apps opened from Finder get a minimal PATH: name Homebrew and MacPorts
+                    addPath('/opt/homebrew/bin');
+                    addPath('/usr/local/bin');
+                    addPath('/opt/local/bin');
                     addPath('/Applications');
                     addPath(process.env.HOME + '/Applications');
                     break;

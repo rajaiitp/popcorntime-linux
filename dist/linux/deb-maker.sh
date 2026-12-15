@@ -65,6 +65,7 @@ Priority: optional
 Architecture: $real_arch
 Installed-Size: $size
 Depends: libatomic1
+Recommends: mpv
 Maintainer: $projectName Project <butter@xaiki.net>
 Description: $projectName
  Watch Movies and TV Shows instantly

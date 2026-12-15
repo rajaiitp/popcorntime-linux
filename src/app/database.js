@@ -413,6 +413,7 @@ var Database = {
                 }
 
                 App.vent.trigger('initHttpApi');
+                App.settingsLoaded = true; // for code that loads after db:ready has fired
                 App.vent.trigger('db:ready');
                 App.vent.trigger('stream:loadExistTorrents');
             })

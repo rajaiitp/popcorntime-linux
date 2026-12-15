@@ -1,9 +1,10 @@
 name: macOS Build
 
-# Builds Popcorn Time for Apple Silicon (arm64) and Intel (x64) Macs,
-# ad-hoc signs each app, launches it on a Mac of the same architecture as a
-# smoke test, and uploads the zips (artifacts osxarm64 / osx64) plus a
-# screenshot (smoke-*) as workflow artifacts.
+# Builds Popcorn Time for Apple Silicon (arm64) and Intel (x64) Macs, bundles
+# the official mpv build (the default player: it plays HEVC, 10-bit, Dolby and
+# DTS, which Chromium can't), ad-hoc signs each app, launches it on a Mac of the
+# same architecture as a smoke test, and uploads the zips (artifacts osxarm64 /
+# osx64) plus a screenshot (smoke-*) as workflow artifacts.
 #
 # build.yml calls this on every push and attaches the zips to tag releases;
 # it can also be run on its own from the Actions tab.
@@ -28,15 +29,23 @@ jobs:
           - arch: arm64
             runner: macos-15
             asset: osxarm64
+            mpv_build: macos-15-arm
+            mpv_sha256: be1b8d2445e6880860869c080b8710dee189721f1fa4689840db6a2c10d7be69
           - arch: x64
             runner: macos-15-intel
             asset: osx64
+            mpv_build: macos-15-intel
+            mpv_sha256: 2d2f34350ff844b6014c35f21ca142937275e19c0c673150a8564fcd2f3bfa14
 
     env:
       NW_VERSION: '0.86.0'
       # Same NW.js mirror the gulpfile uses for every other platform.
       NW_MIRROR: https://popcorn-time.serv00.net/nw
       APP: build/Popcorn-Time/osx64/Popcorn-Time.app
+      # Official mpv release, pinned by checksum. Its builds run on macOS 15+;
+      # on older Macs the app uses a system mpv (Homebrew, MacPorts,
+      # /Applications) or its built-in player.
+      MPV_VERSION: '0.42.0'
 
     steps:
       - uses: actions/checkout@v7
@@ -86,12 +95,45 @@ jobs:
           ls "$APP/Contents/Resources/app.nw/node_modules/utp-native/prebuilds" | grep -x "darwin-${{ matrix.arch }}"
           find "$APP/Contents/Frameworks" -maxdepth 3 -name 'libffmpeg.dylib' -exec ls -la {} \;
 
+      - name: Bundle mpv ${{ env.MPV_VERSION }} (${{ matrix.mpv_build }})
+        run: |
+          set -euo pipefail
+          zip="mpv-v${MPV_VERSION}-${{ matrix.mpv_build }}.zip"
+          curl -fL --retry 3 -o "$RUNNER_TEMP/$zip" \
+            "https://github.com/mpv-player/mpv/releases/download/v${MPV_VERSION}/$zip"
+          echo "${{ matrix.mpv_sha256 }}  $RUNNER_TEMP/$zip" | shasum -a 256 -c -
+          rm -rf "$RUNNER_TEMP/mpv" && mkdir -p "$RUNNER_TEMP/mpv"
+          ditto -x -k "$RUNNER_TEMP/$zip" "$RUNNER_TEMP/mpv"
+          # the zip holds mpv.tar.gz, which holds mpv.app
+          tar -xzf "$RUNNER_TEMP/mpv/mpv.tar.gz" -C "$RUNNER_TEMP/mpv"
+          mkdir -p "$APP/Contents/Helpers"
+          ditto "$RUNNER_TEMP/mpv/mpv.app" "$APP/Contents/Helpers/mpv.app"
+          mpv="$APP/Contents/Helpers/mpv.app/Contents/MacOS/mpv"
+          archs="$(lipo -archs "$mpv")"
+          echo "mpv: $archs, $(du -sh "$APP/Contents/Helpers/mpv.app" | cut -f1)"
+          [ "$archs" = "${{ matrix.arch == 'x64' && 'x86_64' || 'arm64' }}" ]
+          "$mpv" --no-config --version | head -n 1
+          # mpv is GPL, as is Popcorn Time: say where its source is
+          cat > "$APP/Contents/Helpers/MPV-SOURCE.txt" <<EOF
+          mpv.app is the unmodified official mpv ${MPV_VERSION} build
+          (${zip}, sha256 ${{ matrix.mpv_sha256 }}).
+          mpv is free software under the GPL, version 2 or later.
+          Source code: https://github.com/mpv-player/mpv/releases/tag/v${MPV_VERSION}
+          Build recipe: https://github.com/mpv-player/mpv/tree/v${MPV_VERSION}/ci
+          EOF
+
       - name: Ad-hoc sign
         run: |
           set -euo pipefail
           xattr -cr "$APP"
           codesign --force --deep --sign - "$APP"
           codesign --verify --deep --strict --verbose=2 "$APP"
+          codesign --verify --strict --verbose=2 "$APP/Contents/Helpers/mpv.app"
+
+      - name: mpv control test (the bundled, signed mpv)
+        run: |
+          set -euo pipefail
+          MPV="$APP/Contents/Helpers/mpv.app/Contents/MacOS/mpv" node test/mpv_ipc.js
 
       - name: Package zip
         run: |
@@ -115,7 +157,7 @@ jobs:
           open -n "$RUNNER_TEMP/smoke/Popcorn-Time.app" \
             --stdout "$RUNNER_TEMP/smoke/app.log" --stderr "$RUNNER_TEMP/smoke/app.log" \
             --args --remote-debugging-port=9222
-          node .github/scripts/mac-smoke.js 9222 "smoke/smoke-${{ matrix.asset }}.png" 150
+          MPV_EXPECT=bundled node .github/scripts/mac-smoke.js 9222 "smoke/smoke-${{ matrix.asset }}.png" 150
           if pgrep -f "smoke/Popcorn-Time.app" >/dev/null; then
             echo "app still running after the test"
           else
