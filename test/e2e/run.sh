@@ -53,8 +53,10 @@ for i in $(seq 1 60); do
 done
 
 status=0
-# mpv_app_killed kills the instance: last
-for t in mpv_in_window mpv_playback builtin_player mpv_next_episode mpv_app_killed; do
+# mpv_trailer needs YouTube: only with PT_E2E_NETWORK=1. mpv_app_killed kills the instance: last
+tests="mpv_in_window mpv_playback builtin_player mpv_next_episode"
+[ "${PT_E2E_NETWORK:-0}" = 1 ] && tests="$tests mpv_trailer"
+for t in $tests mpv_app_killed; do
   echo "=== $t"
   node "$REPO/test/e2e/$t.js" || status=1
   sleep 2

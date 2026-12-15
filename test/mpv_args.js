@@ -32,7 +32,7 @@ const args = a.buildArgs({
     settings: { subtitle_size: '40px' }
 });
 assert.strictEqual(args[0], '--input-ipc-server=/tmp/s.sock');
-for (const want of ['--idle=yes', '--force-window=immediate', '--no-terminal', '--ytdl=no', '--volume=50', '--fs',
+for (const want of ['--idle=yes', '--force-window=immediate', '--no-terminal', '--ytdl=yes', '--volume=50', '--fs',
                     '--log-file=/tmp/mpv.log', '--sub-font-size=40', '--force-media-title=Show - S01E02 "Pilot", part 1',
                     '--start=61', '--sub-file=/tmp/a b.srt']) {
     assert.ok(args.includes(want), 'missing ' + want + ' in ' + JSON.stringify(args));
@@ -41,7 +41,7 @@ assert.deepStrictEqual(args.slice(-2), ['--', 'http://127.0.0.1:8888/0']);
 assert.ok(!a.buildArgs({ socket: 's', url: 'u', start: 0 }).some((x) => x.startsWith('--start')));
 assert.ok(!a.buildArgs({ socket: 's', url: 'u' }).includes('--fs'));
 // every option is one mpv has had for years (newer ones go over IPC)
-const known = /^--(input-ipc-server|idle|force-window|keep-open|no-terminal|ytdl|volume|fs|log-file|sub-font|sub-font-size|sub-color|sub-bold|sub-border-size|sub-shadow-offset|force-media-title|start|sub-file)(=|$)/;
+const known = /^--(input-ipc-server|idle|force-window|keep-open|no-terminal|ytdl|ytdl-format|volume|fs|log-file|sub-font|sub-font-size|sub-color|sub-bold|sub-border-size|sub-shadow-offset|force-media-title|start|sub-file)(=|$)/;
 for (const x of args.slice(0, -2)) {
     assert.ok(known.test(x), 'unexpected option ' + x);
 }
@@ -77,6 +77,15 @@ assert.ok(!inWin.includes('--fs'));
 assert.strictEqual(inWin[inWin.length - 1], '--ao=null');
 assert.ok(a.buildArgs({ socket: 's' }).includes('--force-window=immediate'));
 assert.ok(a.buildArgs({ socket: 's', lifelineFd: 3 }).includes('--input-ipc-client=fd://3'));
+// trailers: yt-dlp on (mpv tries a URL itself first), up to 1080p, its path when found
+const yt = a.buildArgs({ socket: 's', ytdlPath: '/opt/homebrew/bin/yt-dlp' });
+assert.ok(yt.includes('--ytdl=yes') && yt.includes('--ytdl-format=' + a.YTDL_FORMAT));
+assert.ok(yt.includes('--script-opts-append=ytdl_hook-ytdl_path=/opt/homebrew/bin/yt-dlp'));
+assert.ok(!a.buildArgs({ socket: 's' }).some((x) => x.indexOf('ytdl_path') >= 0));
+assert.strictEqual(a.findYtdl((p) => p === '/opt/homebrew/bin/yt-dlp', 'darwin', { PATH: '/usr/bin:/bin' }), '/opt/homebrew/bin/yt-dlp');
+assert.strictEqual(a.findYtdl((p) => p === '/home/r/bin/yt-dlp', 'linux', { PATH: '/home/r/bin:/usr/bin', HOME: '/home/r' }), '/home/r/bin/yt-dlp');
+assert.strictEqual(a.findYtdl(() => false, 'linux', { PATH: '/usr/bin' }), null);
+assert.strictEqual(a.findYtdl(() => true, 'win32', {}), null);
 assert.ok(!a.buildArgs({ socket: 's' }).some((x) => x.startsWith('--input-ipc-client')));
 assert.deepStrictEqual(a.extraOptions({ POPCORN_MPV_OPTIONS: ' --ao=null  --opengl-swapinterval=0 junk -x ' }),
     ['--ao=null', '--opengl-swapinterval=0']);

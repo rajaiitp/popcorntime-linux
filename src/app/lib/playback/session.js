@@ -28,6 +28,10 @@ class PlaybackSession {
         return this.model.get(key);
     }
 
+    isTrailer() {
+        return this.get('type') === 'video/youtube';
+    }
+
     // 'movie', 'episode', or undefined (a trailer, or a file nothing is known about)
     kind() {
         if (this.get('tvdb_id') === undefined) {
@@ -45,6 +49,9 @@ class PlaybackSession {
 
     // Seconds to resume from, saved locally when this title was last closed early.
     resumeLocal() {
+        if (this.isTrailer()) {
+            return 0; // a trailer has its movie's title: never its resume point
+        }
         const s = this.deps.settings;
         const time = s.get('lastWatchedTime');
         if (s.get('lastWatchedTitle') === this.get('title') && time > 0) {
@@ -79,8 +86,8 @@ class PlaybackSession {
     // The player has closed at TIME of DURATION seconds: mark as watched, or remember
     // where to resume. Nothing is decided without a known duration.
     close(time, duration) {
-        if (!positive(duration) || !(typeof time === 'number' && time >= 0)) {
-            return;
+        if (this.isTrailer() || !positive(duration) || !(typeof time === 'number' && time >= 0)) {
+            return; // a trailer leaves its movie's resume point alone
         }
         const played = time / duration;
         const kind = this.kind();

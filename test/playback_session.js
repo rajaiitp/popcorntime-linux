@@ -34,6 +34,14 @@ function deps(settings, extra) {
     assert.strictEqual(new PlaybackSession(new Model({}), deps()).kind(), undefined);
     assert.strictEqual(new PlaybackSession(new Model({ imdb_id: 'tt1', type: 'video/youtube' }), deps()).kind(), undefined);
 
+    // a trailer shares its movie's title: it neither resumes at nor overwrites the movie's point
+    let td = deps({ lastWatchedTitle: 'Film', lastWatchedTime: 1800 });
+    let trailer = new PlaybackSession(new Model({ title: 'Film', type: 'video/youtube' }), td);
+    assert.strictEqual(trailer.resumeLocal(), 0);
+    trailer.close(30, 120);
+    assert.deepStrictEqual([td.store.lastWatchedTitle, td.store.lastWatchedTime, td.calls.set.length], ['Film', 1800, 0]);
+    assert.strictEqual(new PlaybackSession(new Model({ title: 'Film' }), td).resumeLocal(), 1800);
+
     // a movie closed at 40 %: resume point saved, not watched
     let d = deps();
     let s = new PlaybackSession(new Model({ imdb_id: 'tt1', title: 'Film' }), d);

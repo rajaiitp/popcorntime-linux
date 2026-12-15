@@ -151,6 +151,9 @@
 
         titleOf(streamModel) {
             var title = streamModel.get('title');
+            if (title && this.isTrailer(streamModel)) {
+                return title + ' - ' + i18n.__('Trailer');
+            }
             if (title) {
                 return title;
             }
@@ -183,6 +186,7 @@
                 settings: Settings,
                 wid: wid,
                 configDir: CONFIG_DIR,
+                ytdlPath: mpvArgs.findYtdl(isExecutable),
                 lifelineFd: 3,
                 extra: mpvArgs.extraOptions()
             });
@@ -541,6 +545,14 @@
                 } else {
                     this.endAll();
                 }
+            } else if (e.reason === 'error' && this.isTrailer(this.stream)) {
+                // most likely no yt-dlp (or YouTube changed again): the browser can play it
+                win.error('mpv: trailer', e.file_error);
+                notify(i18n.__('The trailer opens in your browser'),
+                    i18n.__('To watch trailers in Popcorn Time, install yt-dlp.'), 'info');
+                nw.Shell.openExternal(this.stream.get('src'));
+                this.errorShown = true;
+                this.endAll();
             } else if (e.reason === 'error') {
                 win.error('mpv: playback error', e.file_error);
                 notify(i18n.__('mpv could not play this stream'), e.file_error || '');
@@ -549,6 +561,10 @@
                 this.endAll();
             }
             // 'stop' (a new file replaced it) and 'quit' (the process exits) need nothing here
+        }
+
+        isTrailer(streamModel) {
+            return Boolean(streamModel) && streamModel.get('type') === 'video/youtube';
         }
 
         // Close this stream and start the next episode's; it loads into this mpv when ready.

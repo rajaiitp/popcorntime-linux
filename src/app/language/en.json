@@ -626,5 +626,8 @@
 	"Subtitles could not be loaded": "Subtitles could not be loaded",
 	"Popcorn Time needs mpv to play videos": "Popcorn Time needs mpv to play videos",
 	"Install mpv (mpv.io, or brew install mpv), then restart Popcorn Time.": "Install mpv (mpv.io, or brew install mpv), then restart Popcorn Time.",
-	"Install mpv with your package manager (for example: sudo apt install mpv), then restart Popcorn Time.": "Install mpv with your package manager (for example: sudo apt install mpv), then restart Popcorn Time."
+	"Install mpv with your package manager (for example: sudo apt install mpv), then restart Popcorn Time.": "Install mpv with your package manager (for example: sudo apt install mpv), then restart Popcorn Time.",
+	"Trailer": "Trailer",
+	"The trailer opens in your browser": "The trailer opens in your browser",
+	"To watch trailers in Popcorn Time, install yt-dlp.": "To watch trailers in Popcorn Time, install yt-dlp."
 }

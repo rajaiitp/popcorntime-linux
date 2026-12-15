@@ -10,6 +10,9 @@ const os = require('os');
 // options mpv has had for years. Newer ones go through setProperties() over IPC, where an
 // unknown property is just an error reply.
 
+// trailers: up to 1080p
+const YTDL_FORMAT = 'bestvideo[height<=?1080]+bestaudio/best';
+
 function socketPath(pid, platform = process.platform, tmpdir = os.tmpdir()) {
     if (platform === 'win32') {
         return '\\\\.\\pipe\\popcorn-time-mpv-' + pid;
@@ -90,7 +93,10 @@ function buildArgs(opts) {
         opts.wid ? '--force-window=no' : '--force-window=immediate',
         '--keep-open=no',
         '--no-terminal',
-        '--ytdl=no',
+        // trailers are YouTube pages: mpv opens a URL itself first and asks yt-dlp only when
+        // that fails, so the app's own streams never wait for yt-dlp
+        '--ytdl=yes',
+        '--ytdl-format=' + YTDL_FORMAT,
         '--volume=' + volumePercent(opts.volume)
     ];
     if (opts.wid) {
@@ -98,6 +104,9 @@ function buildArgs(opts) {
         args.push('--wid=' + opts.wid, '--config-dir=' + opts.configDir);
     } else if (opts.fullscreen) {
         args.push('--fs');
+    }
+    if (opts.ytdlPath) {
+        args.push('--script-opts-append=ytdl_hook-ytdl_path=' + opts.ytdlPath);
     }
     if (opts.lifelineFd) {
         args.push('--input-ipc-client=fd://' + opts.lifelineFd); // mpv 0.34+
@@ -162,6 +171,22 @@ function findMpv(isExecutable, platform, env, appDir, release) {
     return candidates(platform, env, appDir, release).find((c) => isExecutable(c.path)) || null;
 }
 
+// yt-dlp, which mpv needs for YouTube trailers: on PATH, or where Homebrew, MacPorts
+// and pip put it (a Finder-launched app on macOS has a minimal PATH). null: mpv's own search.
+function findYtdl(isExecutable, platform = process.platform, env = process.env) {
+    if (platform === 'win32') {
+        return null;
+    }
+    const dirs = (env.PATH || '').split(':').filter(Boolean)
+        .concat(['/opt/homebrew/bin', '/usr/local/bin', '/opt/local/bin', path.join(env.HOME || '', '.local', 'bin'), '/usr/bin']);
+    for (const dir of dirs) {
+        if (path.isAbsolute(dir) && isExecutable(path.join(dir, 'yt-dlp'))) {
+            return path.join(dir, 'yt-dlp');
+        }
+    }
+    return null;
+}
+
 // Extra mpv options from POPCORN_MPV_OPTIONS, space-separated ("--hwdec=no --ao=null"):
 // for testing, or a setup the app's mpv config doesn't suit. Only --options are taken.
 function extraOptions(env = process.env) {
@@ -177,4 +202,4 @@ function embedEnv(env = process.env) {
 }
 
 module.exports = { socketPath, volumePercent, subtitleStyle, buildArgs, fileArgs,
-                   bundledMpvRuns, candidates, findMpv, extraOptions, embedEnv };
+                   bundledMpvRuns, candidates, findMpv, findYtdl, extraOptions, embedEnv, YTDL_FORMAT };
