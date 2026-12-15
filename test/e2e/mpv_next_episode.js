@@ -118,7 +118,7 @@ async function play(js) {
     const p = await page();
     const { ws, ready, js } = cdp(p.webSocketDebuggerUrl);
     await ready;
-    await until(() => js(`typeof App !== 'undefined' && App.settingsLoaded === true && App.Device.Collection.selected.get('id') === 'mpv'`), 60000, 'app ready, mpv selected');
+    await until(() => js(`typeof App !== 'undefined' && App.settingsLoaded === true && App.Device.Collection.selected.get('type') === 'mpv'`), 60000, 'app ready, mpv selected');
     await js(`(() => { window.__nx = { starts: [], notes: [] };
         App.vent.on('stream:start', (m, state) => window.__nx.starts.push({ title: m.get('title'), state: state || '', torrent: String(m.get('torrent')).slice(0, 30), device: m.get('device') && m.get('device').get && m.get('device').get('id') }));
         App.vent.on('notification:show', (n) => window.__nx.notes.push(n.get ? n.get('title') : String(n))); return true; })()`);
@@ -132,7 +132,7 @@ async function play(js) {
         .every((k) => keys.indexOf(k) >= 0), keys);
     await m.ipc.command(['script-message', 'popcorn-next']);
     const next = await until(() => js(`window.__nx.starts.find((s) => s.title === 'E2E Show - S01E02' && s.state === '')`), 5000, 'next episode started');
-    check('Ctrl+N starts the next episode in the same player', next.device === 'mpv' && /^magnet:/.test(next.torrent), next);
+    check('Ctrl+N starts the next episode in the same player', next.device === 'local' && /^magnet:/.test(next.torrent), next);
     await sleep(1500);
     check('mpv stays open, idle, while the next episode connects', mpvProcs().length === 1 && (await m.ipc.get('idle-active')) === true);
     const res = await js(`({ title: Settings.lastWatchedTitle, time: Settings.lastWatchedTime })`);

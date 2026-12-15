@@ -681,16 +681,13 @@ const TorrentioUtils = require('./butter-provider/torrentio-utils');
               return;
             }
             var torrentModel = this.torrentModel.get('torrent');
-            var player = this.streamInfo.get('device');
 
             var state = 'connecting'; // default state
 
             if (this.canPlay) {
-                if (player && player.id !== 'local') {
-                    state = 'playingExternally'; // file ready to be streamed to external player
-                } else {
-                    state = 'ready'; // file can be played
-                }
+                // every player (mpv, the app's own, or a device) plays the stream from outside
+                // the page: the Loading view stays, with its progress and controls
+                state = 'playingExternally';
                 this.streamInfo.updateInfos();
                 this.torrentModel.off('change');
             } else if (torrentModel.downloaded) {

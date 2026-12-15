@@ -422,7 +422,7 @@
             if (this.duration <= 0) {
                 return;
             }
-            if (collection.selected && collection.selected.id !== 'mpv') {
+            if (collection.selected && collection.selected.get('type') !== 'mpv') {
                 return;
             }
             App.vent.trigger('device:status', {
@@ -667,37 +667,39 @@
     win.on('close', () => controller.kill()); // app.js's handler closes the window
     process.on('exit', () => controller.kill());
 
-    // Once mpv is found and the saved settings are loaded (either can come first): make
-    // mpv the default player, once, for everyone still on the built-in one; afterwards
-    // keep whatever the user picks.
-    var mpvFound = false;
-    function applyDefault() {
-        if (!mpvFound || !App.settingsLoaded) {
-            return;
-        }
-        // AdvSettings.set updates Settings only once the database write is done, and the
-        // main window restores the player from Settings meanwhile: set both now
-        if (!Settings.mpvDefaultApplied) {
-            Settings.mpvDefaultApplied = true;
-            AdvSettings.set('mpvDefaultApplied', true);
-            if (!Settings.chosenPlayer || Settings.chosenPlayer === 'local') {
-                Settings.chosenPlayer = 'mpv';
-                AdvSettings.set('chosenPlayer', 'mpv');
-            }
-        }
+    // mpv is Popcorn Time's player: it takes the place of the 'local' device. Settings
+    // saved while it was a separate choice ('mpv') point to 'local' again.
+    App.vent.on('db:ready', function () {
         if (Settings.chosenPlayer === 'mpv') {
-            collection.setDevice('mpv');
+            // AdvSettings.set updates Settings only once the database write is done, and the
+            // main window restores the player from Settings meanwhile: set both now
+            Settings.chosenPlayer = 'local';
+            AdvSettings.set('chosenPlayer', 'local');
+            collection.setDevice('local');
         }
-    }
-    App.vent.on('db:ready', applyDefault);
+    });
+
+    // No mpv: the plain 'local' device stays, and can't play.
+    App.vent.on('stream:local', function () {
+        App.vent.trigger('notification:show', new App.Model.Notification({
+            title: i18n.__('Popcorn Time needs mpv to play videos'),
+            body: process.platform === 'darwin' ? i18n.__('Install mpv (mpv.io, or brew install mpv), then restart Popcorn Time.')
+                : i18n.__('Install mpv with your package manager (for example: sudo apt install mpv), then restart Popcorn Time.'),
+            showRestart: true,
+            type: 'error'
+        }));
+        App.vent.trigger('player:close');
+        App.vent.trigger('stream:stop');
+        App.vent.trigger('preload:stop');
+    });
 
     class MpvPlayer extends App.Device.Loaders.Device {
         constructor(attrs) {
             super(Object.assign({
-                id: 'mpv',
-                type: 'external-mpv',
+                id: 'local',
+                type: 'mpv',
                 typeFamily: 'internal', // a local player: the stream stays on 127.0.0.1
-                name: 'mpv'
+                name: 'Popcorn Time'
             }, attrs));
         }
 
@@ -759,9 +761,14 @@
                     return;
                 }
                 win.info('mpv: using', found.path, found.bundled ? '(bundled)' : '', found.version);
-                collection.add(new MpvPlayer({ path: found.path, bundled: Boolean(found.bundled), version: found.version }));
-                mpvFound = true;
-                applyDefault();
+                // replace the plain 'local' device, first in the list, still selected if it was
+                var old = collection.get('local');
+                var wasSelected = !collection.selected || collection.selected === old;
+                collection.remove(old);
+                collection.add(new MpvPlayer({ path: found.path, bundled: Boolean(found.bundled), version: found.version }), { at: 0 });
+                if (wasSelected) {
+                    collection.setDevice('local');
+                }
             });
         }
     }

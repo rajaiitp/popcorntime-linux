@@ -21,7 +21,7 @@ const key = (k, mods = {}) => `document.body.dispatchEvent(new KeyboardEvent('ke
 
 (async () => {
     const { ws, js } = await h.app();
-    await until(() => js(`App.Device.Collection.selected && App.Device.Collection.selected.get('id') === 'mpv'`), 30000, 'mpv selected');
+    await until(() => js(`App.Device.Collection.selected && App.Device.Collection.selected.get('type') === 'mpv'`), 30000, 'mpv selected');
     await js(`(() => { window.__iw = { closes: 0, mousetrap: 0 };
         App.vent.on('player:close', () => { window.__iw.closes++; });
         Mousetrap.bind('ctrl+alt+shift+f12', () => { window.__iw.mousetrap++; }); return true; })()`);

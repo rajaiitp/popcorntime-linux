@@ -111,12 +111,13 @@ async function play(js) {
         return typeof App !== 'undefined' && App.settingsLoaded === true && !!document.querySelector('#header'); })()`), 90000, 'app ready');
 
     // 1. found and made the default
-    const dev = await until(() => js(`(() => { const d = App.Device.Collection.findWhere({ id: 'mpv' });
+    const dev = await until(() => js(`(() => { const d = App.Device.Collection.findWhere({ type: 'mpv' });
         return d && { path: d.get('path'), version: d.get('version'), bundled: d.get('bundled'),
                       selected: App.Device.Collection.selected.get('id'), chosen: Settings.chosenPlayer,
-                      applied: Settings.mpvDefaultApplied }; })()`), 30000, 'mpv device');
+                      id: d.get('id'), name: d.get('name'), count: App.Device.Collection.where({ id: 'local' }).length }; })()`), 30000, 'mpv device');
     check('mpv found by the scan', dev.path === '/usr/bin/mpv', dev);
-    check('mpv is the default player on first run', dev.selected === 'mpv' && dev.chosen === 'mpv' && dev.applied === true);
+    check('mpv is the Popcorn Time player, selected', dev.id === 'local' && dev.name === 'Popcorn Time' && dev.count === 1 &&
+        dev.selected === 'local' && dev.chosen === 'local', dev);
 
     await js(`(() => { window.__e2e = { statuses: 0, closes: 0, last: null, notes: [] };
         App.vent.on('notification:show', (n) => { window.__e2e.notes.push(n.get ? n.get('title') : String(n)); });
