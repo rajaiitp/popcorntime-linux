@@ -161,7 +161,6 @@
       // Stream events
       App.vent.on('stream:started', _.bind(this.streamStarted, this));
       App.vent.on('stream:ready', _.bind(this.streamReady, this));
-      App.vent.on('stream:local', _.bind(this.showPlayer, this));
       App.vent.on('player:close', _.bind(this.showViews, this));
       App.vent.on(
         'player:close',
@@ -566,21 +565,6 @@
 
     streamReady: function(streamModel) {
       App.Device.Collection.startDevice(streamModel);
-    },
-
-    showPlayer: function(streamModel) {
-      this.showChildView(
-        'Player',
-        new App.View.Player({
-          model: streamModel
-        })
-      );
-      if ($('.loading .maximize-icon').is(':hidden')) {
-        this.getRegion('Content').$el.hide();
-        if (this.getRegion('MovieDetail').$el !== undefined) {
-          this.getRegion('MovieDetail').$el.hide();
-        }
-      }
     },
 
     showViews: function(streamModel) {

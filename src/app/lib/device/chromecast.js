@@ -53,7 +53,7 @@
                 }
             });
 
-            App.vent.on('videojs:drop_sub', function() {
+            App.vent.on('subtitle:dropped', function() {
                 self.updatingSubtitles = true;
                 var subname = Settings.droppedSub;
                 var subpath = path.join(App.settings.tmpLocation, subname);
@@ -133,7 +133,7 @@
         }
 
         stop() {
-            App.vent.off('videojs:drop_sub');
+            App.vent.off('subtitle:dropped');
             App.vent.trigger('stream:stop');
             App.vent.trigger('player:close');
             App.vent.trigger('torrentcache:stop');

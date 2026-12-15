@@ -224,7 +224,7 @@
             }, 'keydown');
 
             Mousetrap.bind(['tab', 'shift+tab'], function (e, combo) {
-                if ((App.PlayerView === undefined || App.PlayerView.isDestroyed) && $('#about-container').children().length <= 0 && $('#player').children().length <= 0) {
+                if ($('#about-container').children().length <= 0 && $('#player').children().length <= 0) {
                     var filterBarPos = filterBarElem.indexOf(App.currentview);
                     App.vent.trigger('torrentCollection:close');
                     App.vent.trigger('seedbox:close');
@@ -263,7 +263,7 @@
             });
 
             Mousetrap.bind(['ctrl+1', 'ctrl+2', 'ctrl+3', 'ctrl+4', 'ctrl+5'], function (e, combo) {
-                if ((App.PlayerView === undefined || App.PlayerView.isDestroyed) && $('#about-container').children().length <= 0 && $('#player').children().length <= 0 && combo.charAt(5) <= $(filterBarElem).toArray().length && App.currentview !== filterBarElem[combo.charAt(5) - 1]) {
+                if ($('#about-container').children().length <= 0 && $('#player').children().length <= 0 && combo.charAt(5) <= $(filterBarElem).toArray().length && App.currentview !== filterBarElem[combo.charAt(5) - 1]) {
                     App.vent.trigger('torrentCollection:close');
                     App.vent.trigger('seedbox:close');
                     $('.filter-bar').find('.active').removeClass('active');
@@ -288,7 +288,7 @@
             });
 
             Mousetrap.bind(['`', 'b'], function () {
-                if ((App.PlayerView === undefined || App.PlayerView.isDestroyed) && $('#about-container').children().length <= 0 && $('#player').children().length <= 0) {
+                if ($('#about-container').children().length <= 0 && $('#player').children().length <= 0) {
                     $('#filterbar-favorites').click();
                 }
             }, 'keydown');

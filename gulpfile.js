@@ -267,8 +267,6 @@ gulp.task('jshint', () => {
       'src/app/lib/*.js',
       'src/app/lib/**/*.js',
       'src/app/butter-provider/torrentio*.js',
-      'src/app/vendor/videojshooks.js',
-      'src/app/vendor/videojsplugins.js',
       'src/app/*.js'
     ])
     .pipe(glp.jshint('.jshintrc'))
@@ -312,8 +310,6 @@ gulp.task('jsbeautifier', () => {
         'src/app/lib/*.js',
         'src/app/lib/**/*.js',
         'src/app/*.js',
-        'src/app/vendor/videojshooks.js',
-        'src/app/vendor/videojsplugins.js',
         '*.js',
         '*.json'
       ],

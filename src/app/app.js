@@ -523,10 +523,6 @@ var isVideo = function (file) {
 };
 
 var handleVideoFile = function (file) {
-  var vjsPlayer = document.getElementById('video_player');
-  if (vjsPlayer) {
-    videojs(vjsPlayer).dispose();
-  }
   App.vent.trigger('settings:close');
   App.vent.trigger('about:close');
   App.vent.trigger('keyboard:close');
@@ -586,11 +582,6 @@ var handleVideoFile = function (file) {
         });
     });
   };
-
-  // close the player if needed
-  try {
-    App.PlayerView.closePlayer();
-  } catch (err) { }
 
   return new Promise(function (resolve, reject) {
     // init our objects
@@ -730,16 +721,10 @@ var handleVideoFile = function (file) {
     App.vent.trigger('stream:start', torrentStart, 'local');
 
     $('.eye-info-player, .maximize-icon #maxdllb').hide();
-    $('.vjs-load-progress').css('width', '100%');
   });
 };
 
 var handleTorrent = function (torrent) {
-  try {
-    App.PlayerView.closePlayer();
-  } catch (err) {
-    // The player wasn't running
-  }
   Settings.importedTorrent = true;
   App.Config.getProviderForType('torrentCache').resolve(torrent);
 };
@@ -764,7 +749,6 @@ window.ondrop = function (e) {
       fs.readFileSync(file.path),
       function (err) {
         if (err) {
-          App.PlayerView.closePlayer();
           window.alert(i18n.__('Error Loading File') + ': ' + err);
         } else {
           if (file.name.indexOf('.torrent') !== -1) {
@@ -772,7 +756,7 @@ window.ondrop = function (e) {
             handleTorrent(path.join(App.settings.tmpLocation, file.name));
           } else if (ext === '.srt' || ext === '.smi' || ext === '.sami') {
             Settings.droppedSub = file.name;
-            App.vent.trigger('videojs:drop_sub');
+            App.vent.trigger('subtitle:dropped');
           }
         }
       }

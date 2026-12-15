@@ -584,7 +584,7 @@
                 win.info('mpv: subtitle dropped', file);
                 this.ipc.command(['sub-add', file, 'select']).catch(() => {});
             };
-            App.vent.on('videojs:drop_sub', this.dropListener);
+            App.vent.on('subtitle:dropped', this.dropListener);
         }
 
         // --- ending ---
@@ -716,7 +716,7 @@
                 this.ipc.close();
             }
             if (this.dropListener) {
-                App.vent.off('videojs:drop_sub', this.dropListener);
+                App.vent.off('subtitle:dropped', this.dropListener);
                 this.dropListener = null;
             }
             if (code !== 0 && code !== null && !this.loaded && !this.finished && !this.appStopping && !this.errorShown) {

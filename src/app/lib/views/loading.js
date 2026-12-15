@@ -44,7 +44,6 @@
       'click .backward': 'backwardStreaming',
       'click .minimize-icon': 'minDetails',
       'click .maximize-icon': 'minDetails',
-      'click #max_play_ctrl': 'maxPlayCtrl',
       'click .show-pcontrols': 'showpcontrols',
       'mousedown .copytoclip': 'copytoclip',
       'mousedown .magnet-icon': 'openMagnet',
@@ -113,12 +112,6 @@
         $('.filter-bar').hide();
         this.initKeyboardShortcuts();
       }
-    },
-
-    maxPlayCtrl: function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      $('.vjs-play-control').click();
     },
 
     onAttach: function() {
