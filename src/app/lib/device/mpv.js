@@ -98,8 +98,8 @@
             // inside the app window, keys reach the app when the pointer isn't over the
             // video: pass them on to mpv (its input.conf has the player's keys)
             document.addEventListener('keydown', (e) => this.forwardKey(e), true);
-            win.on('enter-fullscreen', () => this.updateButtons());
-            win.on('leave-fullscreen', () => this.updateButtons());
+            win.on('enter-fullscreen', () => this.onFullscreen());
+            win.on('leave-fullscreen', () => this.onFullscreen());
         }
 
         reset() {
@@ -238,7 +238,9 @@
 
         wire(ipc) {
             clearInterval(this.statusTimer);
-            ['time-pos', 'duration', 'pause', 'volume', 'vo-configured'].forEach((name) => ipc.observe(name).catch(() => {}));
+            ['time-pos', 'duration', 'pause', 'volume', 'mute', 'vo-configured'].forEach((name) => ipc.observe(name).catch(() => {}));
+            // for the remote-control API: a seek is done when playback restarts
+            ipc.on('playback-restart', () => this.loaded && App.vent.trigger('seekchange'));
             ipc.on('property', (name, value) => this.onProperty(name, value));
             ipc.on('file-loaded', () => this.onLoaded());
             ipc.on('end-file', (e) => this.onEndFile(e));
@@ -265,6 +267,10 @@
                 this.duration = value;
             } else if (name === 'volume' && typeof value === 'number') {
                 this.volume = value;
+                App.vent.trigger('volumechange');
+            } else if (name === 'mute') {
+                this.muted = Boolean(value);
+                App.vent.trigger('volumechange');
             } else if (name === 'vo-configured') {
                 this.onVideoShown(Boolean(value));
             } else if (name === 'pause') {
@@ -273,6 +279,7 @@
                 if (this.loaded && was !== this.paused) {
                     this.session.scrobble(this.paused ? 'pause' : 'start', this.time, this.duration);
                     this.emitStatus();
+                    App.vent.trigger(this.paused ? 'player:pause' : 'player:play');
                 }
             }
         }
@@ -300,6 +307,13 @@
             this.addExtraSubtitles(this.stream);
             this.updateButtons();
             this.emitStatus();
+        }
+
+        onFullscreen() {
+            this.updateButtons();
+            if (this.alive()) {
+                App.vent.trigger('fullscreenchange');
+            }
         }
 
         // --- inside the app window ---
@@ -680,6 +694,51 @@
 
     var controller = new MpvController();
     App.vent.on('stream:stop', () => controller.onStreamStop());
+
+    // The player as the rest of the app sees it (the remote-control API, httpapi.js).
+    // Volume is 0..1, as the old built-in player had it.
+    var command = (args) => (controller.alive() ? controller.ipc.command(args).catch(() => {}) : Promise.resolve());
+    App.Player = {
+        active: () => controller.alive() && controller.loaded,
+        stream: () => controller.stream,
+        state: () => ({
+            playing: !controller.paused,
+            currentTime: controller.time,
+            duration: controller.duration,
+            volume: Math.min(1, (typeof controller.volume === 'number' ? controller.volume : 100) / 100),
+            muted: Boolean(controller.muted),
+            fullscreen: controller.embedded ? win.isFullscreen : false
+        }),
+        // the language of the subtitles shown, '' for none
+        subtitleLang: () => (controller.alive() ? controller.ipc.get('current-tracks/sub/lang').catch(() => '') : Promise.resolve(''))
+            .then((lang) => lang || ''),
+        togglePause: () => command(['cycle', 'pause']),
+        toggleMute: () => command(['cycle', 'mute']),
+        // (mpv's set takes its value as a string)
+        setVolume: (level) => (level > 0 ? command(['set', 'mute', 'no']).then(() => command(['set', 'volume', String(Math.round(Math.min(level, 1) * 100))]))
+            : command(['set', 'mute', 'yes'])),
+        seekBy: (seconds) => command(['seek', seconds, 'relative']),
+        subtitleOffset: (seconds) => command(['add', 'sub-delay', seconds]),
+        toggleSubtitles: () => command(['cycle', 'sub-visibility']),
+        toggleCrop: () => command(['cycle-values', 'panscan', '0.0', '1.0']),
+        toggleFullscreen: () => controller.alive() && controller.toggleFullscreen(),
+        // 'no-subs', or a language: a track mpv has, else fetched from the stream's list
+        setSubtitle: (lang) => {
+            if (!controller.alive()) {
+                return Promise.resolve();
+            }
+            if (lang === 'no-subs') {
+                return command(['set', 'sid', 'no']);
+            }
+            return controller.ipc.get('track-list').then((tracks) => {
+                var track = (tracks || []).find((t) => t.type === 'sub' && t.lang === lang);
+                if (track) {
+                    return command(['set', 'sid', String(track.id)]);
+                }
+                controller.loadSubtitleLang(controller.stream, lang, true);
+            }).catch(() => {});
+        }
+    };
     win.on('close', () => controller.kill()); // app.js's handler closes the window
     process.on('exit', () => controller.kill());
 

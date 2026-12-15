@@ -12,6 +12,15 @@
         callback(err, result);
     }
 
+    // Is a video playing (in mpv, the app's player: lib/device/mpv.js App.Player)?
+    function playing() {
+        return Boolean(App.Player && App.Player.active());
+    }
+
+    function playerState() {
+        return playing() ? App.Player.state() : { playing: false, currentTime: 0, volume: 1 };
+    }
+
     var initServer = function () {
         return new Promise(function (resolve, reject) {
             server = rpc.Server({
@@ -47,13 +56,13 @@
 
                 //Listen for seek position change
                 App.vent.on('seekchange', function () {
-                    events.seek = App.PlayerView.player.currentTime();
+                    events.seek = playerState().currentTime;
                     reinitTimeout();
                 });
 
                 //Listen for volume change
                 App.vent.on('volumechange', function () {
-                    events.volumechange = App.PlayerView.player.volume();
+                    events.volumechange = playerState().volume;
                     reinitTimeout();
                 });
 
@@ -65,7 +74,7 @@
 
                 //Listen for playing change
                 var playingChange = function () {
-                    events.playing = !App.PlayerView.player.paused();
+                    events.playing = playerState().playing;
                     reinitTimeout();
                 };
 
@@ -413,9 +422,9 @@
             });
 
             server.expose('getsubtitles', function (args, opt, callback) {
-                if (App.ViewStack.includes('app-overlay')) {
+                if (playing()) {
                     butterCallback(callback, false, {
-                        'subtitles': _.keys(App.PlayerView.model.get('subtitle'))
+                        'subtitles': _.keys(App.Player.stream().get('subtitle'))
                     });
                 } else {
                     butterCallback(callback, false, {
@@ -432,23 +441,8 @@
                 }
 
                 var lang = args[0];
-                if (App.ViewStack.includes('app-overlay')) {
-                    if (lang === 'no-subs') {
-                        $('.vjs-menu-item')[0].click();
-                    } else {
-                        var tracks = App.PlayerView.player.textTracks();
-                        for (var trackIndex = 0; trackIndex < tracks.length; trackIndex++) {
-                            var track = tracks[trackIndex];
-                            if (track.language() === lang) {
-                                // Disable the previous active track and enable the new one.
-                                App.PlayerView.player.showTextTrack(track.id(), track.kind());
-                                // Force subtitle background to inline-block,
-                                // else it take the full width when reloading a previously loaded sub
-                                $('.vjs-text-track').css('display', 'inline-block');
-                                break;
-                            }
-                        }
-                    }
+                if (playing()) {
+                    App.Player.setSubtitle(lang); // 'no-subs', or a language
                 }
 
                 // Check to make sure this is even possible
@@ -649,62 +643,56 @@
             ////// PLAYER //////
             ////////////////////
             server.expose('volume', function (args, opt, callback) {
-                var volume = 1;
-                var view = App.PlayerView;
-                if (view !== undefined && view.player !== undefined) {
-                    args = Object.values(args);
-                    if (args.length > 0) {
-                        volume = parseFloat(args[0]);
-                        if (volume > 0) {
-                            if (view.player.muted()) {
-                                view.player.muted(false);
-                            }
-                            view.player.volume(volume);
-                        } else {
-                            view.player.muted(true);
-                        }
-                    }
-                    butterCallback(callback, false, {
-                        volume: App.PlayerView.player.volume()
-                    });
+                if (!playing()) {
+                    butterCallback(callback, 'Can\'t change volume, player is not open.');
                     return;
                 }
-                butterCallback(callback, 'Can\'t change volume, player is not open.');
+                args = Object.values(args);
+                var level = args.length > 0 ? parseFloat(args[0]) : NaN;
+                (isNaN(level) ? Promise.resolve() : App.Player.setVolume(level)).then(function () {
+                    butterCallback(callback, false, {
+                        volume: isNaN(level) ? App.Player.state().volume : Math.max(0, Math.min(level, 1))
+                    });
+                });
             });
 
             server.expose('toggleplaying', function (args, opt, callback) {
-                if (!App.ViewStack.includes('app-overlay')) {
+                if (playing()) {
+                    App.Player.togglePause();
+                } else {
                     Mousetrap.trigger('space'); // binding on movie/show_detail view
-                } else if (App.ViewStack.includes('app-overlay')) {
-                    Mousetrap.trigger('space', 'keydown'); // binding on player view
                 }
                 butterCallback(callback);
             });
 
             server.expose('togglemute', function (args, opt, callback) {
-                if (App.ViewStack.includes('app-overlay')) {
-                    Mousetrap.trigger('m', 'keydown');
-                    butterCallback(callback);
+                if (playing()) {
+                    App.Player.toggleMute();
                 }
+                butterCallback(callback);
             });
 
             server.expose('togglecroptofit', function (args, opt, callback) {
-                Mousetrap.trigger('c');
+                if (playing()) {
+                    App.Player.toggleCrop();
+                }
                 butterCallback(callback);
             });
 
             server.expose('togglesubtitles', function (args, opt, callback) {
-                Mousetrap.trigger('v');
+                if (playing()) {
+                    App.Player.toggleSubtitles();
+                }
                 butterCallback(callback);
             });
 
             server.expose('togglefullscreen', function (args, opt, callback) {
-                if (App.ViewStack.includes('app-overlay')) {
-                    Mousetrap.trigger('f', 'keydown');
-                    butterCallback(callback, false, {
-                        'fullscreen': win.isFullscreen
-                    });
+                if (playing()) {
+                    App.Player.toggleFullscreen();
                 }
+                butterCallback(callback, false, {
+                    'fullscreen': win.isFullscreen
+                });
             });
 
             server.expose('seek', function (args, opt, callback) {
@@ -713,11 +701,9 @@
                     butterCallback(callback, 'Arguments missing');
                     return;
                 }
-
-                var view = App.PlayerView;
-                args = parseFloat(args[0]);
-                if (view !== undefined && view.player !== undefined && args !== undefined) {
-                    App.PlayerView.seek(args);
+                var seconds = parseFloat(args[0]);
+                if (playing() && !isNaN(seconds)) {
+                    App.Player.seekBy(seconds);
                 }
                 butterCallback(callback);
             });
@@ -728,15 +714,17 @@
                     butterCallback(callback, 'Arguments missing');
                     return;
                 }
-                App.PlayerView.adjustSubtitleOffset(parseFloat(args[0]));
+                var seconds = parseFloat(args[0]);
+                if (playing() && !isNaN(seconds)) {
+                    App.Player.subtitleOffset(seconds);
+                }
                 butterCallback(callback);
             });
 
             server.expose('getstreamurl', function (args, opt, callback) {
-                var video = $('#video_player video');
-                if (App.PlayerView !== undefined && !App.PlayerView.isDestroyed()) {
+                if (playing()) {
                     butterCallback(callback, false, {
-                        streamUrl: video === undefined ? '' : video.attr('src')
+                        streamUrl: App.Player.stream().get('src') || ''
                     });
                     return;
                 }
@@ -744,46 +732,43 @@
             });
 
             server.expose('getplaying', function (args, opt, callback) {
-                var video = $('#video_player video');
-                var view = App.PlayerView;
-                var playing = false;
-                if (view !== undefined && !view.isDestroyed()) {
-                    var result = {
-                        playing: !view.player.paused(),
-                        title: view.model.get('title'),
-                        movie: view.isMovie(),
-                        quality: view.model.get('quality'),
-                        downloadSpeed: view.model.get('downloadSpeed'),
-                        uploadSpeed: view.model.get('uploadSpeed'),
-                        activePeers: view.model.get('activePeers'),
-                        volume: view.player.volume(),
-                        currentTime: App.PlayerView.player.currentTime(),
-                        duration: App.PlayerView.player.duration(),
-                        streamUrl: video === undefined ? '' : video.attr('src'),
-                        selectedSubtitle: '',
-                        isFullscreen: win.isFullscreen
-                    };
-
-                    if (result.movie && result.movie !== undefined) {
-                        result.imdb_id = view.model.get('imdb_id');
-                    } else if (result.movie === undefined) {
-                        result.imdb_id = false;
-                    } else {
-                        result.tvdb_id = view.model.get('tvdb_id');
-                        result.season = view.model.get('season');
-                        result.episode = view.model.get('episode');
-                    }
-
-                    if (App.PlayerView.player.textTrackDisplay.children().length > 0) {
-                        result.selectedSubtitle = App.PlayerView.player.textTrackDisplay.children()[0].language();
-                    }
-
-                    butterCallback(callback, false, result);
-                } else {
+                if (!playing()) {
                     butterCallback(callback, false, {
                         'playing': false
                     });
+                    return;
                 }
+                var model = App.Player.stream();
+                var state = App.Player.state();
+                var kind = App.PlaybackSession.create(model).kind(); // 'movie', 'episode' or undefined
+                var result = {
+                    playing: state.playing,
+                    title: model.get('title'),
+                    movie: kind === 'movie' ? true : (kind === 'episode' ? false : undefined),
+                    quality: model.get('quality'),
+                    downloadSpeed: model.get('downloadSpeed'),
+                    uploadSpeed: model.get('uploadSpeed'),
+                    activePeers: model.get('active_peers'),
+                    volume: state.volume,
+                    currentTime: state.currentTime,
+                    duration: state.duration,
+                    streamUrl: model.get('src') || '',
+                    selectedSubtitle: '',
+                    isFullscreen: win.isFullscreen
+                };
+                if (result.movie === true) {
+                    result.imdb_id = model.get('imdb_id');
+                } else if (result.movie === undefined) {
+                    result.imdb_id = false;
+                } else {
+                    result.tvdb_id = model.get('tvdb_id');
+                    result.season = model.get('season');
+                    result.episode = model.get('episode');
+                }
+                App.Player.subtitleLang().then(function (lang) {
+                    result.selectedSubtitle = lang;
+                    butterCallback(callback, false, result);
+                });
             });
 
             ////////////////////
