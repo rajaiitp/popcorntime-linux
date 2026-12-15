@@ -18,14 +18,17 @@ rm -rf "$DIR" && mkdir -p "$DIR"/{tmp,profile,mpvhome,media}
 ff() { ffmpeg -v error -y -f lavfi -i testsrc2=duration=40:size=320x240:rate=25 -f lavfi -i sine=duration=40 -g 25 "$@"; }
 ff -c:v libx265 -pix_fmt yuv420p10le -x265-params log-level=error -c:a eac3 "$DIR/media/pt-e2e-clip.mkv"
 ff -c:v libx264 -pix_fmt yuv420p -c:a aac "$DIR/media/pt-builtin-clip.mp4"
-# mpv with no window and no sound
+# mpv in its own window (MPV_HOME): no window, no sound. Inside the app window (the app's
+# own mpv config): no sound, and no waiting for the display, which a hidden window
+# (PT_E2E_LAUNCH on a hidden workspace) never gives
 printf 'vo=null\nao=null\n' > "$DIR/mpvhome/mpv.conf"
+MPV_OPTS='--ao=null --opengl-swapinterval=0'
 
 # The instance has its own profile and temp folder, so it never touches an installed
 # Popcorn Time (its settings, its single-instance lock, its stream cache).
 cat > "$DIR/launch.sh" <<EOF
 #!/bin/sh
-export TMPDIR="$DIR/tmp" MPV_HOME="$DIR/mpvhome"
+export TMPDIR="$DIR/tmp" MPV_HOME="$DIR/mpvhome" POPCORN_MPV_OPTIONS="$MPV_OPTS"
 exec "$NW" "$REPO" --user-data-dir="$DIR/profile" --remote-debugging-port=$PT_E2E_PORT > "$DIR/nw.log" 2>&1
 EOF
 chmod +x "$DIR/launch.sh"
@@ -50,7 +53,8 @@ for i in $(seq 1 60); do
 done
 
 status=0
-for t in mpv_playback builtin_player mpv_next_episode; do
+# mpv_app_killed kills the instance: last
+for t in mpv_in_window mpv_playback builtin_player mpv_next_episode mpv_app_killed; do
   echo "=== $t"
   node "$REPO/test/e2e/$t.js" || status=1
   sleep 2

@@ -55,6 +55,8 @@ function makeClip(secs) {
 const first = makeClip(4);
 const second = makeClip(2);
 
+let running = null;
+
 function waitFor(ipc, event, pred, ms) {
     return new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(new Error('timed out waiting for ' + event)), ms || 10000);
@@ -78,6 +80,7 @@ function waitFor(ipc, event, pred, ms) {
     // headless: no window, no sound (before '--')
     args.splice(args.indexOf('--'), 0, '--vo=null', '--ao=null', '--force-window=no');
     const proc = spawn(mpv, args, { stdio: 'ignore' });
+    running = proc;
     const exited = new Promise((resolve) => proc.on('exit', resolve));
 
     const ipc = new MpvIpc();
@@ -149,6 +152,9 @@ function waitFor(ipc, event, pred, ms) {
     console.log('mpv ipc: ok (' + versionLine + ', clip ' + first.codecs + (modern ? '' : ', pre-0.38 checks only') + ')');
 })().catch((e) => {
     console.error(e);
+    if (running && running.exitCode === null) {
+        running.kill(); // an idle mpv would otherwise stay forever
+    }
     fs.rmSync(dir, { recursive: true, force: true });
     process.exit(1);
 });

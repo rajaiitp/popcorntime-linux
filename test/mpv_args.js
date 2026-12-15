@@ -68,4 +68,20 @@ assert.ok(lin.some((c) => c.path === '/home/r/bin/mpv'));
 assert.strictEqual(a.findMpv((p) => p === '/usr/bin/mpv', 'linux', { PATH: '/usr/bin' }, '/opt/pt').path, '/usr/bin/mpv');
 assert.strictEqual(a.findMpv(() => false, 'linux', { PATH: '' }, '/opt/pt'), null);
 
+// inside the app window: its X11 window, the app's config, no mpv fullscreen, no window while idle
+const inWin = a.buildArgs({ socket: 's', wid: 0x800004, configDir: '/opt/pt/src/app/mpv', fullscreen: true, extra: ['--ao=null'] });
+assert.ok(inWin.includes('--wid=' + 0x800004));
+assert.ok(inWin.includes('--config-dir=/opt/pt/src/app/mpv'));
+assert.ok(inWin.includes('--force-window=no') && !inWin.includes('--force-window=immediate'));
+assert.ok(!inWin.includes('--fs'));
+assert.strictEqual(inWin[inWin.length - 1], '--ao=null');
+assert.ok(a.buildArgs({ socket: 's' }).includes('--force-window=immediate'));
+assert.ok(a.buildArgs({ socket: 's', lifelineFd: 3 }).includes('--input-ipc-client=fd://3'));
+assert.ok(!a.buildArgs({ socket: 's' }).some((x) => x.startsWith('--input-ipc-client')));
+assert.deepStrictEqual(a.extraOptions({ POPCORN_MPV_OPTIONS: ' --ao=null  --opengl-swapinterval=0 junk -x ' }),
+    ['--ao=null', '--opengl-swapinterval=0']);
+assert.deepStrictEqual(a.extraOptions({}), []);
+const env = a.embedEnv({ WAYLAND_DISPLAY: 'wayland-1', DISPLAY: ':0', HOME: '/h' });
+assert.deepStrictEqual(env, { DISPLAY: ':0', HOME: '/h' });
+
 console.log('mpv args: ok');

@@ -150,6 +150,7 @@ Settings.preloadNextEpisodeTime = 1;
 Settings.activateLoCtrl = false;
 Settings.chosenPlayer = 'local';
 Settings.mpvDefaultApplied = false; // once: mpv becomes the default player when found
+Settings.mpvInWindow = true; // Linux: mpv plays inside the app window (else in its own)
 Settings.shows_default_quality = '1080p';
 Settings.movies_default_quality = '1080p';
 Settings.playerVolume = '1';

@@ -6,12 +6,19 @@
     // it over mpv's JSON IPC: resume, Trakt, watched, subtitles and the next episode work as
     // in the built-in player, and the Loading view's "playing in mpv" panel shows progress
     // and controls. The copy bundled with the app is preferred (macOS), then a system mpv.
+    //
+    // On Linux mpv draws inside the app's own window (X11/XWayland --wid) with the app's
+    // mpv config (src/app/mpv: uosc controls, the player's keys); elsewhere, or when the
+    // window can't be found, in a window of its own.
 
     var MpvIpc = require('./lib/mpv/ipc');
     var mpvArgs = require('./lib/mpv/args');
+    var x11 = require('./lib/mpv/x11');
+    var mpvKeys = require('./lib/mpv/keys');
     var collection = App.Device.Collection;
 
     var LOG_FILE = path.join(os.tmpdir(), 'popcorn-time-mpv.log');
+    var CONFIG_DIR = path.join(process.cwd(), 'src', 'app', 'mpv');
     var launches = 0;
     var NOTICE_BEFORE_END = 60; // seconds left when the next episode is announced
     var EXTRA_SUB_LANGS = 2;    // subtitle languages loaded besides the default one
@@ -57,6 +64,27 @@
         }, Promise.resolve(null));
     }
 
+    // The app's X11 window for mpv to draw in, or null: then mpv opens its own window.
+    function appWindow() {
+        if (process.platform !== 'linux' || Settings.mpvInWindow === false || !process.env.DISPLAY ||
+            !fs.existsSync(path.join(CONFIG_DIR, 'mpv.conf'))) {
+            return Promise.resolve(null);
+        }
+        return x11.findAppWindow().then(function (w) {
+            if (!w) {
+                win.warn('mpv: the app window was not found on X11; mpv opens its own');
+            }
+            return w ? w.id : null;
+        }).catch(function (err) {
+            win.warn('mpv: no X11 window to play in:', err.message);
+            return null;
+        });
+    }
+
+    function langName(lang) {
+        return ((App.Localization.langcodes || {})[lang] || {}).nativeName || lang;
+    }
+
     // One mpv process at a time, shared by every playback (the next episode loads into it).
     class MpvController {
         constructor() {
@@ -64,7 +92,14 @@
             this.ipc = null;
             this.stream = null;
             this.session = null;
+            this.embedded = false;
+            this.videoShown = false;
             this.reset();
+            // inside the app window, keys reach the app when the pointer isn't over the
+            // video: pass them on to mpv (its input.conf has the player's keys)
+            document.addEventListener('keydown', (e) => this.forwardKey(e), true);
+            win.on('enter-fullscreen', () => this.updateButtons());
+            win.on('leave-fullscreen', () => this.updateButtons());
         }
 
         reset() {
@@ -77,6 +112,8 @@
             this.errorShown = false;
             this.pendingSubs = [];
             this.trustStart = 0;
+            this.loadingLangs = new Set();
+            this.nextShown = undefined;
         }
 
         alive() {
@@ -129,16 +166,39 @@
             try {
                 fs.unlinkSync(socket);
             } catch (e) {}
+            var token = this.launchToken = {};
+            appWindow().then((wid) => {
+                if (this.launchToken === token && !this.appStopping) {
+                    this.spawn(mpvPath, item, socket, wid);
+                }
+            });
+        }
+
+        spawn(mpvPath, item, socket, wid) {
             var args = mpvArgs.buildArgs({
                 socket: socket,
                 volume: Settings.playerVolume,
                 fullscreen: Settings.alwaysFullscreen,
                 logFile: LOG_FILE,
-                settings: Settings
+                settings: Settings,
+                wid: wid,
+                configDir: CONFIG_DIR,
+                lifelineFd: 3,
+                extra: mpvArgs.extraOptions()
             });
             win.info('mpv: launching', mpvPath, args.join(' '));
-            var proc = child.spawn(mpvPath, args, { stdio: 'ignore' });
+            // fd 3, the lifeline: if the app dies (crash, kill), the pipe closes and mpv quits
+            // instead of playing on by itself. mpv sends it events too: read and drop them.
+            var proc = child.spawn(mpvPath, args, { stdio: ['ignore', 'ignore', 'ignore', 'pipe'], env: wid ? mpvArgs.embedEnv() : process.env });
+            if (proc.stdio[3]) {
+                proc.stdio[3].on('data', () => {});
+                proc.stdio[3].on('error', () => {});
+            }
             this.proc = proc;
+            this.embedded = Boolean(wid);
+            this.videoShown = false;
+            this.wasFullscreen = win.isFullscreen;
+            this.fullscreenApplied = false;
             proc.on('error', (err) => {
                 win.error('mpv: could not start', err);
                 notify(i18n.__('mpv could not start'), String(err.message || err));
@@ -174,7 +234,7 @@
 
         wire(ipc) {
             clearInterval(this.statusTimer);
-            ['time-pos', 'duration', 'pause', 'volume'].forEach((name) => ipc.observe(name).catch(() => {}));
+            ['time-pos', 'duration', 'pause', 'volume', 'vo-configured'].forEach((name) => ipc.observe(name).catch(() => {}));
             ipc.on('property', (name, value) => this.onProperty(name, value));
             ipc.on('file-loaded', () => this.onLoaded());
             ipc.on('end-file', (e) => this.onEndFile(e));
@@ -201,6 +261,8 @@
                 this.duration = value;
             } else if (name === 'volume' && typeof value === 'number') {
                 this.volume = value;
+            } else if (name === 'vo-configured') {
+                this.onVideoShown(Boolean(value));
             } else if (name === 'pause') {
                 var was = this.paused;
                 this.paused = Boolean(value);
@@ -232,7 +294,109 @@
                 });
             }
             this.addExtraSubtitles(this.stream);
+            this.updateButtons();
             this.emitStatus();
+        }
+
+        // --- inside the app window ---
+
+        // mpv's video window inside the app's appeared (a file plays) or went (idle).
+        onVideoShown(shown) {
+            this.videoShown = shown;
+            if (shown && this.embedded && !this.fullscreenApplied) {
+                this.fullscreenApplied = true;
+                if (Settings.alwaysFullscreen && !win.isFullscreen) {
+                    win.enterFullscreen();
+                }
+            }
+        }
+
+        forwardKey(e) {
+            if (!this.embedded || !this.videoShown || !this.alive()) {
+                return;
+            }
+            var name = mpvKeys.mpvKey(e);
+            if (!name) {
+                return;
+            }
+            // the app's own shortcuts (the Loading view under the video) don't run
+            e.preventDefault();
+            e.stopImmediatePropagation();
+            this.ipc.command(['keypress', name]).catch(() => {});
+        }
+
+        // A message to uosc, mpv's controls; objects go as JSON.
+        uosc() {
+            var args = Array.prototype.slice.call(arguments).map((a) => (typeof a === 'object' ? JSON.stringify(a) : String(a)));
+            if (this.alive()) {
+                this.ipc.command(['script-message-to', 'uosc'].concat(args)).catch(() => {});
+            }
+        }
+
+        // The Next episode and fullscreen buttons of the control bar (uosc.conf: button:popcorn-*).
+        updateButtons() {
+            if (!this.embedded || !this.alive()) {
+                return;
+            }
+            var next = this.session && this.session.nextEpisode();
+            this.nextShown = Boolean(next);
+            this.uosc('set-button', 'popcorn-next', {
+                icon: 'skip_next',
+                tooltip: next ? i18n.__('Next episode') + (next.get('title') ? ': ' + next.get('title') : '') : '',
+                command: 'script-message popcorn-next',
+                hide: !next
+            });
+            this.uosc('set-button', 'popcorn-fullscreen', {
+                icon: win.isFullscreen ? 'fullscreen_exit' : 'fullscreen',
+                tooltip: win.isFullscreen ? i18n.__('Exit Fullscreen') : i18n.__('Fullscreen'),
+                command: 'script-message popcorn-fullscreen'
+            });
+        }
+
+        toggleFullscreen() {
+            if (this.embedded) {
+                win.toggleFullscreen();
+            } else {
+                this.ipc.command(['cycle', 'fullscreen']).catch(() => {});
+            }
+        }
+
+        // Esc: out of fullscreen, else back to Popcorn Time (as in the old player).
+        escape() {
+            if (this.embedded && win.isFullscreen) {
+                win.leaveFullscreen();
+            } else {
+                this.endAll();
+            }
+        }
+
+        // The subtitle menu: tracks loaded in mpv, Popcorn Time's other languages (fetched
+        // when picked), a file.
+        openSubtitleMenu() {
+            var ipc = this.ipc;
+            ipc.get('track-list').then((tracks) => {
+                var subs = (tracks || []).filter((t) => t.type === 'sub');
+                var have = new Set(subs.map((t) => t.lang).filter(Boolean));
+                var available = (this.stream && this.stream.get('subtitle')) || {};
+                var items = [{ title: i18n.__('Disabled'), value: 'set sid no', active: !subs.some((t) => t.selected) }];
+                subs.forEach((t) => items.push({
+                    title: t.title || (t.lang ? langName(t.lang) : i18n.__('Track %s', t.id)),
+                    hint: t.lang || '',
+                    value: 'set sid ' + t.id,
+                    active: Boolean(t.selected)
+                }));
+                var more = Object.keys(available).filter((l) => l !== 'local' && !have.has(l) && !this.loadingLangs.has(l))
+                    .sort((a, b) => langName(a).localeCompare(langName(b)));
+                if (more.length) {
+                    items.push({
+                        title: i18n.__('More languages'),
+                        hint: String(more.length),
+                        items: more.map((l) => ({ title: langName(l), hint: l, value: 'script-message popcorn-sub-lang ' + l }))
+                    });
+                }
+                items.push({ title: i18n.__('Load from a file'), value: 'script-binding uosc/load-subtitles' });
+                this.uosc('open-menu', { type: 'popcorn-subtitles', title: i18n.__('Subtitles'), items: items });
+            }).catch((err) => win.warn('mpv: subtitle menu', err && err.message));
         }
 
         tick() {
@@ -242,6 +406,9 @@
             this.emitStatus();
             this.session.preloadIfDue(this.time, this.duration);
             var next = this.session.nextEpisode();
+            if (this.embedded && Boolean(next) !== this.nextShown) {
+                this.updateButtons();
+            }
             var left = this.duration - this.time;
             if (next && !this.noticeShown && this.duration > 0 && left < NOTICE_BEFORE_END && left > 0) {
                 this.noticeShown = true;
@@ -266,6 +433,18 @@
         }
 
         onMessage(args) {
+            switch (args[0]) {
+                case 'popcorn-close':
+                    return this.endAll();
+                case 'popcorn-escape':
+                    return this.escape();
+                case 'popcorn-fullscreen':
+                    return this.toggleFullscreen();
+                case 'popcorn-subtitles':
+                    return this.openSubtitleMenu();
+                case 'popcorn-sub-lang':
+                    return this.loadSubtitleLang(this.stream, args[1], true);
+            }
             if (args[0] === 'popcorn-next' && this.session && this.session.nextEpisode()) {
                 this.finishItem();
                 this.playNext();
@@ -276,6 +455,7 @@
                 }
                 this.session._next = null;
                 this.ipc.command(['show-text', i18n.__('Next episode cancelled'), 3000]).catch(() => {});
+                this.updateButtons();
             }
         }
 
@@ -286,25 +466,41 @@
         // so mpv's subtitle key (j) can switch to them.
         addExtraSubtitles(streamModel) {
             var available = streamModel.get('subtitle') || {};
-            var videoFile = streamModel.get('videoFile') ||
+            var defaultLang = streamModel.get('defaultSubtitle');
+            _.uniq([Settings.language, 'en'].filter((l) => l && l !== defaultLang && available[l]))
+                .slice(0, EXTRA_SUB_LANGS)
+                .forEach((lang) => this.loadSubtitleLang(streamModel, lang, false));
+        }
+
+        // Fetch one of the stream's subtitle languages and add it to mpv (SELECT: show it).
+        loadSubtitleLang(streamModel, lang, select) {
+            var available = (streamModel && streamModel.get('subtitle')) || {};
+            var videoFile = streamModel && (streamModel.get('videoFile') ||
                 (streamModel.get('torrentModel') && streamModel.get('torrentModel').get('video_file') &&
-                 streamModel.get('torrentModel').get('video_file').path);
+                 streamModel.get('torrentModel').get('video_file').path));
             if (typeof videoFile === 'string' && videoFile.startsWith('file://')) {
                 videoFile = decodeURI(videoFile.slice('file://'.length)); // a dropped local file
             }
-            if (!videoFile || !path.isAbsolute(videoFile) || !App.Subtitles || !App.Subtitles.downloadFromUrl) {
+            if (!lang || !available[lang] || this.loadingLangs.has(lang) || !videoFile || !path.isAbsolute(videoFile) ||
+                !App.Subtitles || !App.Subtitles.downloadFromUrl) {
                 return;
             }
-            var defaultLang = streamModel.get('defaultSubtitle');
-            var wanted = _.uniq([Settings.language, 'en'].filter((l) => l && l !== defaultLang && available[l]))
-                .slice(0, EXTRA_SUB_LANGS);
+            this.loadingLangs.add(lang);
             var ipc = this.ipc;
-            wanted.forEach((lang) => {
-                App.Subtitles.downloadFromUrl({ url: available[lang], path: videoFile, lang: lang }).then((file) => {
-                    var name = (App.Localization.langcodes[lang] || {}).nativeName || lang;
-                    return ipc.command(['sub-add', file, 'auto', name, lang]);
-                }).catch((err) => win.warn('mpv: subtitle', lang, err && err.message));
-            });
+            if (select) {
+                ipc.command(['show-text', i18n.__('Loading subtitles…'), 3000]).catch(() => {});
+            }
+            App.Subtitles.downloadFromUrl({ url: available[lang], path: videoFile, lang: lang }).then((file) => {
+                if (this.stream !== streamModel) {
+                    return; // another title plays now
+                }
+                return ipc.command(['sub-add', file, select ? 'select' : 'auto', langName(lang), lang]);
+            }).catch((err) => {
+                win.warn('mpv: subtitle', lang, err && err.message);
+                if (select) {
+                    ipc.command(['show-text', i18n.__('Subtitles could not be loaded'), 3000]).catch(() => {});
+                }
+            }).then(() => this.loadingLangs.delete(lang));
         }
 
         listenForDroppedSubs() {
@@ -448,9 +644,15 @@
             }
             this.finishItem();
             this.saveVolume();
+            // back to the window as it was before playing (as the old player did)
+            if (this.embedded && !this.wasFullscreen && win.isFullscreen) {
+                win.leaveFullscreen();
+            }
             var byApp = this.appStopping;
             this.proc = null;
             this.ipc = null;
+            this.embedded = false;
+            this.videoShown = false;
             this.waitingNext = false;
             if (!byApp) {
                 App.vent.trigger('player:close');

@@ -128,7 +128,8 @@ async function play(js) {
     let m = await attachMpv();
     await until(async () => (await m.ipc.get('time-pos').catch(() => 0)) > 9, 30000, 'episode 1 playing');
     const keys = await m.ipc.get('input-bindings').then((b) => b.filter((x) => /popcorn-/.test(x.cmd)).map((x) => x.key + ' -> ' + x.cmd)).catch((e) => e.message);
-    check('Ctrl+N / Ctrl+X are bound in mpv', Array.isArray(keys) && keys.length === 2, keys);
+    check('Ctrl+N / Ctrl+X are bound in mpv', Array.isArray(keys) && ['Ctrl+n -> script-message popcorn-next', 'Ctrl+x -> script-message popcorn-no-next']
+        .every((k) => keys.indexOf(k) >= 0), keys);
     await m.ipc.command(['script-message', 'popcorn-next']);
     const next = await until(() => js(`window.__nx.starts.find((s) => s.title === 'E2E Show - S01E02' && s.state === '')`), 5000, 'next episode started');
     check('Ctrl+N starts the next episode in the same player', next.device === 'mpv' && /^magnet:/.test(next.torrent), next);

@@ -614,5 +614,14 @@
 	"Next: %s. Ctrl+N plays it now, Ctrl+X cancels": "Next: %s. Ctrl+N plays it now, Ctrl+X cancels",
 	"Next episode cancelled": "Next episode cancelled",
 	"Loading the next episode…": "Loading the next episode…",
-	"Next: %s": "Next: %s"
+	"Next: %s": "Next: %s",
+	"Health Good": "Health Good",
+	"FAQ": "FAQ",
+	"Flush watched database": "Flush watched database",
+	"Fullscreen": "Fullscreen",
+	"Track %s": "Track %s",
+	"More languages": "More languages",
+	"Load from a file": "Load from a file",
+	"Loading subtitles…": "Loading subtitles…",
+	"Subtitles could not be loaded": "Subtitles could not be loaded"
 }

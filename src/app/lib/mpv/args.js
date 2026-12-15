@@ -77,24 +77,36 @@ function fileArgs(opts) {
 
 // The command line for one playback. opts:
 //   socket, url, title, start (seconds), volume (0..1), fullscreen, subFiles [paths],
-//   logFile, settings (for the subtitle style)
+//   logFile, settings (for the subtitle style),
+//   wid + configDir: draw inside that X11 window with the app's mpv config (src/app/mpv),
+//   lifelineFd: an inherited pipe the app holds; mpv quits when it closes (the app died),
+//   extra: options appended last (POPCORN_MPV_OPTIONS, see extraOptions)
 function buildArgs(opts) {
     const args = [
         '--input-ipc-server=' + opts.socket,
         '--idle=yes',              // stay open between episodes (the app quits it)
-        '--force-window=immediate', // show the window while the stream buffers
+        // own window: show it at once, while the stream buffers. Inside the app: only
+        // while there is video, so the app shows through between episodes
+        opts.wid ? '--force-window=no' : '--force-window=immediate',
         '--keep-open=no',
         '--no-terminal',
         '--ytdl=no',
         '--volume=' + volumePercent(opts.volume)
     ];
-    if (opts.fullscreen) {
+    if (opts.wid) {
+        // the app owns the window (and its fullscreen); mpv's config is the app's
+        args.push('--wid=' + opts.wid, '--config-dir=' + opts.configDir);
+    } else if (opts.fullscreen) {
         args.push('--fs');
+    }
+    if (opts.lifelineFd) {
+        args.push('--input-ipc-client=fd://' + opts.lifelineFd); // mpv 0.34+
     }
     if (opts.logFile) {
         args.push('--log-file=' + opts.logFile);
     }
     args.push(...subtitleStyle(opts.settings || {}).args);
+    args.push(...(opts.extra || []));
     if (opts.url) {
         args.push(...fileArgs(opts));
         args.push('--', opts.url);
@@ -150,5 +162,19 @@ function findMpv(isExecutable, platform, env, appDir, release) {
     return candidates(platform, env, appDir, release).find((c) => isExecutable(c.path)) || null;
 }
 
+// Extra mpv options from POPCORN_MPV_OPTIONS, space-separated ("--hwdec=no --ao=null"):
+// for testing, or a setup the app's mpv config doesn't suit. Only --options are taken.
+function extraOptions(env = process.env) {
+    return String(env.POPCORN_MPV_OPTIONS || '').split(/\s+/).filter((o) => /^--[a-z0-9]/.test(o));
+}
+
+// The environment for an mpv drawing inside the app's X11 window: without WAYLAND_DISPLAY,
+// so mpv talks X11 (XWayland) like the app instead of opening a Wayland window.
+function embedEnv(env = process.env) {
+    const out = Object.assign({}, env);
+    delete out.WAYLAND_DISPLAY;
+    return out;
+}
+
 module.exports = { socketPath, volumePercent, subtitleStyle, buildArgs, fileArgs,
-                   bundledMpvRuns, candidates, findMpv };
+                   bundledMpvRuns, candidates, findMpv, extraOptions, embedEnv };
